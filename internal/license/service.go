@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"byone-arena/pkg/hardware"
 	"byone-arena/pkg/licensekey"
 	"byone-arena/pkg/spname"
 
@@ -54,9 +55,11 @@ type Status struct {
 	DaysLeft         int        `json:"daysLeft"`
 	GraceDays        int        `json:"graceDays"`
 	InstanceID       string     `json:"instanceId"`
+	HardwareID       string     `json:"hardwareId"`
 	TrialDaysLeft    int        `json:"trialDaysLeft"`
 	CanStartBusiness bool       `json:"canStartBusiness"`
 	CanBindUnit      bool       `json:"canBindUnit"`
+	CanAddUnit       bool       `json:"canAddUnit"`
 	ExpiringSoon     bool       `json:"expiringSoon"`
 	Message          string     `json:"message"`
 	Warnings         []string   `json:"warnings,omitempty"`
@@ -158,7 +161,12 @@ func (s *Service) Status(ctx context.Context) *Status {
 	s.mu.RLock()
 	if s.cached != nil && time.Since(s.cachedAt) < s.ttl {
 		cp := *s.cached
+		cp.Warnings = append([]string(nil), s.cached.Warnings...)
 		s.mu.RUnlock()
+		// Jumlah konsol bisa berubah karena input langsung ke database.
+		// Selalu baca ulang angka unit agar over-quota tidak tertahan cache.
+		cp.UnitsUsed = s.unitsUsed(ctx)
+		applyUnitLimit(&cp)
 		return &cp
 	}
 	s.mu.RUnlock()
@@ -188,14 +196,18 @@ func (s *Service) unitsUsed(ctx context.Context) int {
 	if s.db == nil {
 		return 0
 	}
-	var r unitsRow
-	_ = s.db.WithContext(ctx).Raw(
-		"SELECT * FROM " + spname.Ident("CountLicensedUnits") + "()").Scan(&r).Error
-	return r.Units
+	// Hitung langsung dari tabel, bukan dari stored procedure. Client yang
+	// memiliki akses database bisa mengganti isi function, tetapi perubahan
+	// jumlah baris tetap terlihat oleh aplikasi.
+	var count int64
+	if err := s.db.WithContext(ctx).Table("consoles").Count(&count).Error; err != nil {
+		return 0
+	}
+	return int(count)
 }
 
 func (s *Service) load(ctx context.Context) *Status {
-	st := &Status{State: StateNone, GraceDays: s.graceDays}
+	st := &Status{State: StateNone, GraceDays: s.graceDays, HardwareID: hardware.ID()}
 
 	if s.db == nil {
 		st.State = StateInvalid
@@ -231,9 +243,12 @@ func (s *Service) load(ctx context.Context) *Status {
 			}
 			st.State = StateTrial
 			st.TrialDaysLeft = left
-			st.CanStartBusiness = true
-			st.CanBindUnit = st.UnitsUsed < s.trialUnits
-			st.Message = fmt.Sprintf("Masa uji coba: %d hari lagi (maksimal %d unit).", left, s.trialUnits)
+			// Lisensi harus diaktifkan sebelum menu operasional dapat dipakai.
+			st.CanStartBusiness = false
+			st.CanAddUnit = false
+			st.CanBindUnit = false
+			st.Message = "Lisensi belum aktif. Aktifkan lisensi terlebih dahulu untuk menggunakan aplikasi."
+			applyUnitLimit(st)
 		} else {
 			st.State = StateNone
 			st.Message = "Belum ada lisensi. Impor file lisensi untuk melanjutkan."
@@ -254,6 +269,11 @@ func (s *Service) load(ctx context.Context) *Status {
 		return st
 	}
 	if err := licensekey.ValidateStructure(p, ident.ID); err != nil {
+		st.State = StateInvalid
+		st.Message = "Lisensi tidak valid: " + err.Error()
+		return st
+	}
+	if err := licensekey.ValidateHardware(p, st.HardwareID); err != nil {
 		st.State = StateInvalid
 		st.Message = "Lisensi tidak valid: " + err.Error()
 		return st
@@ -293,6 +313,14 @@ func (s *Service) load(ctx context.Context) *Status {
 		st.State = StateInactive
 		st.Message = "Aktivasi perangkat ini tidak aktif lagi. Lakukan aktivasi ulang."
 		return st
+	case StateInvalid:
+		st.State = StateInvalid
+		if remoteMessage != "" {
+			st.Message = remoteMessage
+		} else {
+			st.Message = "Lisensi tidak valid menurut license server vendor."
+		}
+		return st
 	case StateExpired:
 		st.State = StateExpired
 		if remoteMessage != "" {
@@ -318,7 +346,8 @@ func (s *Service) load(ctx context.Context) *Status {
 		}
 		st.State = StateGrace
 		st.CanStartBusiness = true
-		st.CanBindUnit = st.MaxUnits == 0 || st.UnitsUsed < st.MaxUnits
+		st.CanAddUnit = unitsAvailable(st.MaxUnits, st.UnitsUsed)
+		st.CanBindUnit = unitsBindable(st.MaxUnits, st.UnitsUsed)
 		st.Message = fmt.Sprintf(
 			"Lisensi sudah berakhir. Masa tenggang %d hari lagi.", graceLeft)
 
@@ -329,7 +358,8 @@ func (s *Service) load(ctx context.Context) *Status {
 		}
 		st.DaysLeft = left
 		st.CanStartBusiness = true
-		st.CanBindUnit = st.MaxUnits == 0 || st.UnitsUsed < st.MaxUnits
+		st.CanAddUnit = unitsAvailable(st.MaxUnits, st.UnitsUsed)
+		st.CanBindUnit = unitsBindable(st.MaxUnits, st.UnitsUsed)
 		if left <= 30 {
 			st.State = StateExpiring
 			st.ExpiringSoon = true
@@ -343,10 +373,7 @@ func (s *Service) load(ctx context.Context) *Status {
 		}
 	}
 
-	if st.MaxUnits > 0 && st.UnitsUsed >= st.MaxUnits && st.CanStartBusiness {
-		st.Warnings = append(st.Warnings, fmt.Sprintf(
-			"Semua unit lisensi sudah terpakai (%d/%d).", st.UnitsUsed, st.MaxUnits))
-	}
+	applyUnitLimit(st)
 	return st
 }
 
@@ -377,16 +404,74 @@ func (s *Service) clearRemoteStatus() {
 	s.remoteMu.Unlock()
 }
 
-// EnsureCanBindUnit menolak pemasangan TV baru bila lisensi tidak mengizinkan.
+// applyUnitLimit menegakkan kuota konsol pada status yang akan dipakai UI dan
+// middleware. Dipanggil juga untuk status dari cache agar perubahan langsung
+// di database tidak bisa memakai kuota lama.
+func applyUnitLimit(st *Status) {
+	if st == nil {
+		return
+	}
+	if st.MaxUnits <= 0 {
+		st.CanAddUnit = st.CanStartBusiness
+		st.CanBindUnit = st.CanStartBusiness
+		return
+	}
+	st.CanAddUnit = st.CanStartBusiness && unitsAvailable(st.MaxUnits, st.UnitsUsed)
+	st.CanBindUnit = st.CanStartBusiness && unitsBindable(st.MaxUnits, st.UnitsUsed)
+	if st.UnitsUsed > st.MaxUnits {
+		st.CanStartBusiness = false
+		st.CanAddUnit = false
+		st.CanBindUnit = false
+		st.Message = fmt.Sprintf(
+			"Jumlah konsol (%d) melebihi kuota lisensi (%d). Hapus konsol berlebih atau upgrade paket.",
+			st.UnitsUsed, st.MaxUnits)
+		st.Warnings = append(st.Warnings, st.Message)
+		return
+	}
+	if st.UnitsUsed >= st.MaxUnits && st.CanStartBusiness {
+		st.Warnings = append(st.Warnings, fmt.Sprintf(
+			"Semua unit lisensi sudah terpakai (%d/%d).", st.UnitsUsed, st.MaxUnits))
+	}
+}
+
+// unitsAvailable menentukan apakah satu unit baru (konsol) masih boleh dibuat.
+func unitsAvailable(maxUnits, used int) bool {
+	return maxUnits == 0 || used < maxUnits
+}
+
+// unitsBindable menentukan apakah unit yang SUDAH dibuat boleh dihubungkan ke TV.
+// Menghubungkan TV tidak menambah jumlah unit, jadi batas atas memakai <=.
+func unitsBindable(maxUnits, used int) bool {
+	return maxUnits == 0 || used <= maxUnits
+}
+
+// EnsureCanAddUnit menolak pembuatan konsol baru bila kuota paket habis.
+func (s *Service) EnsureCanAddUnit(ctx context.Context) error {
+	st := s.Status(ctx)
+	if !st.CanStartBusiness {
+		return errors.New(st.Message)
+	}
+	used := s.unitsUsed(ctx)
+	if !unitsAvailable(st.MaxUnits, used) {
+		return fmt.Errorf(
+			"Batas unit lisensi tercapai (%d/%d). Upgrade lisensi untuk menambah konsol.",
+			used, st.MaxUnits)
+	}
+	return nil
+}
+
+// EnsureCanBindUnit menjaga kompatibilitas data lama yang jumlah konsolnya
+// sudah melebihi kuota. Menghubungkan TV pada konsol yang sudah ada tidak
+// menambah unit baru, sehingga batas tepat sama (==) tetap diizinkan.
 func (s *Service) EnsureCanBindUnit(ctx context.Context) error {
 	st := s.Status(ctx)
 	if !st.CanStartBusiness {
 		return errors.New(st.Message)
 	}
 	used := s.unitsUsed(ctx)
-	if st.MaxUnits > 0 && used >= st.MaxUnits {
+	if st.MaxUnits > 0 && used > st.MaxUnits {
 		return fmt.Errorf(
-			"Batas unit lisensi tercapai (%d/%d). Upgrade lisensi untuk menambah TV.",
+			"Jumlah konsol melebihi kuota lisensi (%d/%d). Hapus konsol berlebih atau upgrade lisensi.",
 			used, st.MaxUnits)
 	}
 	return nil
@@ -399,6 +484,13 @@ func (s *Service) EnsureCanStartBusiness(ctx context.Context) error {
 		return errors.New(st.Message)
 	}
 	return nil
+}
+
+// IsSignedToken mendeteksi format token .lic bertanda tangan (satu titik,
+// tanpa spasi). Token seperti ini bisa diaktifkan offline tanpa internet.
+func IsSignedToken(text string) bool {
+	text = strings.TrimSpace(text)
+	return strings.Count(text, ".") == 1 && !strings.ContainsAny(text, " \n\r\t")
 }
 
 // Activate memverifikasi dan menyimpan lisensi baru.
@@ -420,6 +512,9 @@ func (s *Service) Activate(ctx context.Context, licenseText string, force bool) 
 		return nil, nil, errors.New("gagal membaca identitas server")
 	}
 	if err := licensekey.ValidateStructure(p, ident.ID); err != nil {
+		return nil, nil, err
+	}
+	if err := licensekey.ValidateHardware(p, hardware.ID()); err != nil {
 		return nil, nil, err
 	}
 
@@ -520,7 +615,7 @@ func (s *Service) ActivateOnline(ctx context.Context, licenseText string, force 
 		if err := licensekey.ValidateStructure(p, ident.ID); err != nil {
 			return nil, nil, err
 		}
-		result, err := s.vendor.Heartbeat(ctx, trimmed, ident.ID.String())
+		result, err := s.vendor.Heartbeat(ctx, trimmed, ident.ID.String(), hardware.ID(), s.unitsUsed(ctx))
 		if err != nil {
 			return nil, nil, fmt.Errorf("perpanjangan membutuhkan koneksi internet ke license server: %w", err)
 		}
@@ -546,7 +641,7 @@ func (s *Service) ActivateOnline(ctx context.Context, licenseText string, force 
 	if strings.TrimSpace(machineLabel) == "" {
 		machineLabel = "Server billing"
 	}
-	result, err := s.vendor.Activate(ctx, key, ident.ID.String(), machineLabel, runtime.GOOS+" "+runtime.GOARCH)
+	result, err := s.vendor.Activate(ctx, key, ident.ID.String(), hardware.ID(), machineLabel, runtime.GOOS+" "+runtime.GOARCH)
 	if err != nil {
 		var apiErr *VendorAPIError
 		if errors.As(err, &apiErr) && apiErr.Message != "" {

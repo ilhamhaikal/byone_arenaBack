@@ -10,8 +10,10 @@ import (
 	"strings"
 	"time"
 
+	"byone-arena/pkg/hardware"
 	"byone-arena/pkg/licensekey"
 	"byone-arena/pkg/spname"
+	"byone-arena/pkg/version"
 
 	"github.com/google/uuid"
 	"go.uber.org/zap"
@@ -50,7 +52,7 @@ func (s *Service) ConfigureOnline(vendor VendorAPI, appVersion string, heartbeat
 	s.vendor = vendor
 	s.appVersion = strings.TrimSpace(appVersion)
 	if s.appVersion == "" {
-		s.appVersion = "1.0.4"
+		s.appVersion = version.Version
 	}
 	if heartbeatEvery < 5*time.Minute {
 		heartbeatEvery = 30 * time.Minute
@@ -107,7 +109,7 @@ func (s *Service) StartOnlineActivation(ctx context.Context, machineLabel, osInf
 		osInfo = runtime.GOOS + " " + runtime.GOARCH
 	}
 
-	created, err := s.vendor.CreateActivationRequest(ctx, ident.ID.String(), machineLabel, osInfo)
+	created, err := s.vendor.CreateActivationRequest(ctx, ident.ID.String(), hardware.ID(), machineLabel, osInfo)
 	if err != nil {
 		return nil, err
 	}
@@ -240,7 +242,7 @@ func (s *Service) HeartbeatNow(ctx context.Context) error {
 	}
 
 	now := time.Now()
-	result, err := s.vendor.Heartbeat(ctx, row.LicenseKey, ident.ID.String())
+	result, err := s.vendor.Heartbeat(ctx, row.LicenseKey, ident.ID.String(), hardware.ID(), s.unitsUsed(ctx))
 	if err != nil {
 		return err
 	}
@@ -265,6 +267,9 @@ func (s *Service) HeartbeatNow(ctx context.Context) error {
 		return fmt.Errorf("token heartbeat tidak valid: %w", err)
 	}
 	if err := licensekey.ValidateStructure(payload, ident.ID); err != nil {
+		return fmt.Errorf("token heartbeat tidak cocok: %w", err)
+	}
+	if err := licensekey.ValidateHardware(payload, hardware.ID()); err != nil {
 		return fmt.Errorf("token heartbeat tidak cocok: %w", err)
 	}
 	raw, _ := json.Marshal(payload)
@@ -293,6 +298,8 @@ func remoteStateFor(code string) string {
 		return StateExpired
 	case "activation_inactive", StateInactive:
 		return StateInactive
+	case "unit_limit_exceeded":
+		return StateInvalid
 	default:
 		return ""
 	}

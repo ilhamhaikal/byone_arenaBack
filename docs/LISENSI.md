@@ -23,21 +23,27 @@ lisensi offline.
 - Server hanya memegang **public key** → tidak bisa membuat lisensi sendiri.
 - Lisensi mengikat **ID server** (UUID yang dibuat saat instalasi) sehingga
   tidak bisa dipakai di server lain.
-- Jumlah unit = **TV yang terhubung** ke konsol (`consoles.device_id`).
-  TV yang di-install tapi belum dipasangkan tidak dihitung.
+- Jumlah unit = **jumlah data konsol** di tabel `consoles` (termasuk yang belum dipasangi TV).
+  Menambah konsol ditolak saat kuota paket habis; menghubungkan TV ke konsol yang sudah ada tidak menambah unit.
 - `maxUnits = 0` berarti **tanpa batas unit** (enterprise), tetapi masa berlaku
   tetap ada.
+- Seat aktivasi (`max_activations`) membatasi jumlah server/instance yang boleh
+  aktif untuk satu lisensi. Default seat mengikuti `max_outlets` paket.
+- Jika jumlah konsol melebihi kuota (mis. data ditambah langsung ke database),
+  status lisensi memblokir operasi tulis sampai konsol berlebih dihapus.
+- Heartbeat mengirim jumlah konsol terpakai; vendor mencatat pelanggaran
+  `license.unit_limit_exceeded` untuk audit.
 
 ## Status lisensi
 
 | State | Arti | Perilaku |
 |---|---|---|
-| `trial` | Belum ada lisensi, masih masa uji coba | Operasional, maks unit trial |
+| `trial` | Belum ada lisensi | **Terkunci**; semua menu diblokir sampai lisensi diaktifkan |
 | `active` | Aktif, sisa > 30 hari | Normal |
 | `expiring` | Aktif, sisa ≤ 30 hari | Normal + banner peringatan |
 | `grace` | Lewat expiry, masih masa tenggang | Operasional + banner |
 | `expired` | Lewat masa tenggang | Read-only |
-| `none` | Belum ada lisensi & uji coba habis | Read-only |
+| `none` | Belum ada lisensi | Read-only |
 | `invalid` | Lisensi gagal diverifikasi | Read-only |
 | `suspended` | Ditangguhkan vendor lewat heartbeat | Read-only + aktivasi |
 | `revoked` | Dicabut vendor lewat heartbeat | Read-only + aktivasi |
@@ -54,7 +60,7 @@ aktivasi lisensi baru.
 Tambahkan ke `.env` server billing:
 
 ```env
-APP_VERSION=1.0.4
+APP_VERSION=1.1.1
 LICENSE_SERVER_URL=https://license.byonebilling.id
 LICENSE_HTTP_TIMEOUT_SECONDS=10
 LICENSE_HEARTBEAT_MINUTES=30
@@ -64,6 +70,28 @@ LICENSE_HEARTBEAT_MINUTES=30
 aktivasi manual yang tersedia. Untuk development LAN boleh memakai
 `http://<IP-vendor>:8090`; produksi wajib HTTPS (loopback/LAN privat tetap
 diizinkan untuk deployment lokal).
+
+### Aktivasi offline di LAN (tanpa internet)
+
+1. Buka menu **Lisensi** di aplikasi admin.
+2. Salin **ID Server** dan **ID Perangkat**.
+3. Kirim keduanya ke vendor.
+4. Vendor menerbitkan file `.lic`:
+
+   ```bash
+   licensegen issue \
+     -customer "Nama Client" -plan STARTER -units 4 -days 365 \
+     -instance <ID-SERVER> -hardware <ID-PERANGKAT> \
+     -out client.lic
+   ```
+
+5. Client mengimpor file `.lic` di menu Lisensi. Validasi tanda tangan,
+   instance, dan fingerprint dilakukan **lokal**; tidak perlu internet.
+6. Jika file dipakai di PC lain, muncul:
+   `lisensi ini diterbitkan untuk perangkat lain`.
+
+Heartbeat tetap berjalan bila internet tersedia; vendor dapat mendeteksi
+instance ganda atau fingerprint yang berbeda.
 
 ### Alur aktivasi QR
 
@@ -114,7 +142,7 @@ pernah masuk ke QR; QR hanya berisi kode request.
 | `internal/license/secrets.go` | AES-GCM untuk secret aktivasi di database lokal |
 | `internal/license/service.go` | Verifikasi Ed25519, status aktif/expired/grace, unit, remote state, deteksi clock rollback |
 | `internal/delivery/http/middleware/license_middleware.go` | `LicenseGate` untuk operasi tulis dan `RequireValidLicense` untuk endpoint TV |
-| `migrations/000062..000064` | Tabel request aktivasi, kolom heartbeat, SP aktivasi/heartbeat, dan `GetActiveLicenseV2` agar rolling deploy aman |
+| `migrations/000065..000066` | Update token heartbeat lokal dan hitungan unit konsol |
 
 Alur data tidak bergantung pada Flutter untuk keamanan: Flutter hanya
 menampilkan QR dan meminta server billing memulai/memeriksa aktivasi. Secret

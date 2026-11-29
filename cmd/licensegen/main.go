@@ -64,6 +64,7 @@ Contoh issue:
     -customer "Warnet Budi" -plan GROWTH \
     -units 10 -days 365 \
     -instance 11111111-2222-3333-4444-555555555555 \
+    -hardware hw-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx \
     -out budi.lic
 
 Contoh upgrade (tambah unit, expiry tetap):
@@ -119,6 +120,7 @@ func cmdIssue(args []string) {
 	days := fs.Int("days", 365, "masa berlaku dalam hari")
 	expires := fs.String("expires", "", "tanggal kedaluwarsa YYYY-MM-DD (menimpa -days)")
 	instance := fs.String("instance", "", "ID server klien (UUID)")
+	hardwareID := fs.String("hardware", "", "fingerprint perangkat klien (dari halaman Lisensi)")
 	licenseID := fs.String("license-id", "", "ID lisensi (opsional)")
 	parent := fs.String("parent", "", "ID lisensi sebelumnya (opsional, untuk upgrade)")
 	out := fs.String("out", "license.lic", "file output lisensi")
@@ -154,6 +156,7 @@ func cmdIssue(args []string) {
 		IssuedAt:        time.Now(),
 		ExpiresAt:       exp,
 		InstanceID:      strings.TrimSpace(*instance),
+		HardwareID:      strings.TrimSpace(*hardwareID),
 		ParentLicenseID: strings.TrimSpace(*parent),
 	}
 
@@ -176,6 +179,11 @@ func cmdIssue(args []string) {
 	fmt.Printf("   Berlaku    : %s s/d %s\n", payload.IssuedAt.Format("02-01-2006"),
 		payload.ExpiresAt.Format("02-01-2006"))
 	fmt.Printf("   Server     : %s\n", payload.InstanceID)
+	if payload.HardwareID != "" {
+		fmt.Printf("   Hardware   : %s\n", payload.HardwareID)
+	} else {
+		fmt.Println("   PERINGATAN : -hardware kosong; lisensi tidak terikat perangkat dan bisa di-clone.")
+	}
 	fmt.Printf("   File       : %s\n", *out)
 	if payload.ParentLicenseID != "" {
 		fmt.Printf("   Upgrade dari: %s\n", payload.ParentLicenseID)

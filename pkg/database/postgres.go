@@ -2,6 +2,7 @@ package database
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"byone-arena/pkg/config"
@@ -35,8 +36,9 @@ func NewGormDB(cfg *config.Config) (*gorm.DB, error) {
 		return nil, fmt.Errorf("gagal terhubung ke database: %w", err)
 	}
 
-	// Set timezone WIB permanen di level database (berlaku untuk semua koneksi)
-	db.Exec("ALTER DATABASE " + cfg.DBName + " SET timezone TO 'Asia/Jakarta'")
+	// Set timezone WIB permanen di level database (berlaku untuk semua koneksi).
+	// Nama database di-quote agar nama dengan tanda hubung/uppercase tetap valid.
+	db.Exec("ALTER DATABASE " + quoteIdentifier(cfg.DBName) + " SET timezone TO 'Asia/Jakarta'")
 
 	sqlDB, err := db.DB()
 	if err != nil {
@@ -53,4 +55,8 @@ func NewGormDB(cfg *config.Config) (*gorm.DB, error) {
 	}
 
 	return db, nil
+}
+
+func quoteIdentifier(name string) string {
+	return `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
 }

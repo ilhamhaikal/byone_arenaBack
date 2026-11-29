@@ -1,62 +1,95 @@
-# Windows: Mengurangi Blokir Antivirus & Code Signing
+# Windows: Code Signing & Mengurangi Blokir SmartScreen
 
 Dokumen ini untuk **vendor/developer**. Tujuan: meminimalkan kasus
-`byone-server.exe` / installer diblokir Windows Defender atau SmartScreen.
+`byone-server.exe` atau installer diblokir Windows Defender/SmartScreen.
 
 > Penting: **code signing** di sini adalah *Authenticode* (identitas penerbit
 > untuk Windows), **bukan** signature lisensi Ed25519. Keduanya berbeda.
 
 ## 1. Kenapa sering diblokir
 
-- EXE tidak ditandatangani → penerbit "Unknown".
+- EXE/installer tidak ditandatangani → penerbit "Unknown".
 - Belum punya reputasi (baru, sedikit pengguna, dikirim lewat ZIP/WhatsApp).
-- Heuristik antivirus sering salah tuduh binary Go (statically linked).
+- Heuristik antivirus sering salah tuduh binary Go yang statically linked.
 - File hasil unduhan membawa *Mark-of-the-Web*.
 - Server membuka port → memicu prompt firewall (bukan antivirus).
 
-## 2. Mitigasi gratis (sudah disiapkan)
+## 2. Mitigasi yang sudah disiapkan
 
 - **Icon + version info** ditempel ke EXE (CompanyName, ProductName,
   FileDescription, FileVersion, LegalCopyright, OriginalFilename).
-- **Manifest** `asInvoker` + kompatibilitas Windows 10/11 + long path aware.
-- **Installer NSIS** (bukan ZIP) yang memasang ke `Program Files`,
-  menambah **firewall rule** port 8080, dan bisa **auto-start** via
-  Scheduled Task.
-- **Checksum SHA-256** disertakan (`dist/windows/SHA256SUMS.txt`).
-- Skrip cmd (`start-server.cmd`, `run-migrate.cmd`) memastikan working
-  directory benar.
+- **Manifest** `asInvoker`, kompatibel Windows 10/11, long-path aware.
+- **Installer NSIS** yang memasang ke `Program Files`, menulis `.env`,
+  menjalankan baseline, memasang **Windows Service**, dan membuka port 8080
+  hanya untuk profil private/domain.
+- **Checksum SHA-256** (`dist/windows/SHA256SUMS.txt`).
+- **Rotation log** di `C:\ProgramData\ByoneArena\logs`.
+- Binary tidak di-pack/obfuscate (UPX dsb.) agar tidak memicu heuristik.
 
 ### Build paket Windows
 
 ```bash
 # sekali saja
 go install github.com/josephspurrier/goversioninfo/cmd/goversioninfo@latest
-sudo apt-get install -y nsis
+sudo apt-get install -y nsis osslsigncode
 
 # setiap rilis
-VERSION=1.0.1 ./scripts/build_windows.sh
+VERSION=1.1.1 ./scripts/build_windows.sh
 ```
 
 Hasil:
-```
-dist/windows/byone-arena-setup-1.0.1.exe
+
+```text
+dist/windows/byone-arena-setup-1.1.1.exe
 dist/windows/payload/byone-server.exe
-dist/windows/payload/migrate.exe
+dist/windows/payload/byone-migrate.exe
 dist/windows/SHA256SUMS.txt
 ```
 
-## 3. Lapor false positive (gratis, wajib dicoba dulu)
+## 3. Code signing otomatis dari build script
 
-1. Buka <https://www.microsoft.com/en-us/wdsi/filesubmission>
-2. Pilih **Home customer** / **Software developer**.
-3. Unggah installer atau EXE yang dituduh.
-4. Isi deskripsi: "Legitimate Point-of-Sale server for game rental, built with Go. False positive."
-5. Sertakan SHA-256 dari `SHA256SUMS.txt`.
+Build script akan menandatangani kedua EXE **dan** installer bila variabel
+berikut diisi:
 
-Biasanya diproses beberapa jam–hari. Jika file berubah (versi baru),
-mungkin perlu lapor lagi.
+```bash
+SIGN_PFX=/path/ke/cert.pfx \
+SIGN_PFX_PASSWORD='password-pfx' \
+VERSION=1.1.1 \
+./scripts/build_windows.sh
+```
 
-## 4. Code signing (opsional, pengurang terbesar)
+Urutannya: build EXE → sign EXE → build installer → sign installer → checksum.
+Timestamp default: `http://timestamp.digicert.com` (bisa diganti lewat
+`SIGN_TIMESTAMP_URL`).
+
+Jika `SIGN_PFX` diisi tetapi `osslsigncode` tidak tersedia, build berhenti
+dengan error — lebih baik gagal daripada diam-diam menghasilkan file unsigned.
+
+### Manual (Windows, signtool)
+
+```bat
+signtool sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /a ^
+  "dist\windows\payload\byone-server.exe"
+signtool sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /a ^
+  "dist\windows\payload\byone-migrate.exe"
+signtool sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /a ^
+  "dist\windows\byone-arena-setup-1.1.1.exe"
+```
+
+### Manual (Linux, osslsigncode)
+
+```bash
+osslsigncode sign -pkcs12 cert.pfx -pass "$PFX_PASS" \
+  -n "Byone Arena" -i "https://byonebilling.id" \
+  -ts http://timestamp.digicert.com \
+  -in dist/windows/payload/byone-server.exe \
+  -out dist/windows/payload/byone-server-signed.exe
+```
+
+Lakukan untuk `byone-server.exe`, `byone-migrate.exe`, lalu bangun ulang
+installer dengan file yang sudah ditandatangani.
+
+## 4. Jenis sertifikat
 
 | Opsi | Biaya (kisaran) | Efek | Catatan |
 |---|---|---|---|
@@ -67,32 +100,17 @@ mungkin perlu lapor lagi.
 Code signing **tidak menjamin 0 peringatan**, tetapi menghilangkan
 "Unknown publisher" dan menurunkan drastis flag AV.
 
-### Menandatangani dari Windows
+## 5. Lapor false positive (gratis, wajib dicoba lebih dulu)
 
-```bat
-signtool sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /a ^
-  "dist\windows\payload\byone-server.exe"
-signtool sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /a ^
-  "dist\windows\payload\migrate.exe"
-signtool sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /a ^
-  "dist\windows\byone-arena-setup-1.0.1.exe"
-```
+1. Buka <https://www.microsoft.com/en-us/wdsi/filesubmission>.
+2. Pilih **Home customer** / **Software developer**.
+3. Unggah installer atau EXE yang dituduh.
+4. Deskripsi: "Legitimate Point-of-Sale server for game rental, built with Go. False positive."
+5. Sertakan SHA-256 dari `SHA256SUMS.txt`.
 
-### Menandatangani dari Linux
+Jika file berubah (versi baru), mungkin perlu lapor lagi.
 
-```bash
-sudo apt-get install -y osslsigncode
-osslsigncode sign -pkcs12 cert.pfx -pass "$PFX_PASS" \
-  -n "Byone Arena Server" -i "https://example.com" \
-  -ts http://timestamp.digicert.com \
-  -in dist/windows/payload/byone-server.exe \
-  -out dist/windows/payload/byone-server-signed.exe
-```
-
-Lakukan untuk `byone-server.exe`, `migrate.exe`, dan installer, lalu
-bangun ulang installer dengan file yang sudah ditandatangani.
-
-## 5. Batasan yang jujur
+## 6. Batasan yang jujur
 
 | Kondisi | Tanpa sertifikat | Dengan sertifikat |
 |---|---|---|
@@ -101,11 +119,16 @@ bangun ulang installer dengan file yang sudah ditandatangani.
 | Windows 11 Smart App Control | **Bisa blokir total** | Diperlukan signing |
 | Banyak klien & sering update | Reputasi tidak terbangun | Lebih stabil |
 
-## 6. Checklist setiap rilis
+> **Jangan** menonaktifkan Windows Defender atau menambahkan exclusion di
+> komputer client. Itu menurunkan keamanan dan bukan solusi distribusi.
 
-- [ ] Naikkan `VERSION` (mis. `VERSION=1.0.1 ./scripts/build_windows.sh`)
-- [ ] Uji installer di Windows 10/11 bersih
-- [ ] Cek di <https://www.virustotal.com>
-- [ ] Jika ada flag: lapor false positive + simpan nomor tiket
-- [ ] (Opsional) tanda tangani EXE + installer, lalu ulangi build
-- [ ] Simpan `SHA256SUMS.txt` bersama rilis
+## 7. Checklist setiap rilis
+
+- [ ] Naikkan `pkg/version/version.go` (mis. `1.1.1`).
+- [ ] Jalankan `VERSION=1.1.1 ./scripts/build_windows.sh`.
+- [ ] (Disarankan) tanda tangani dengan `SIGN_PFX`.
+- [ ] Uji installer di Windows 10/11 bersih: database baru, service jalan,
+      dashboard terbuka, reboot tetap jalan.
+- [ ] Cek di <https://www.virustotal.com>.
+- [ ] Jika ada flag: lapor false positive + simpan nomor tiket.
+- [ ] Simpan `SHA256SUMS.txt` bersama rilis.

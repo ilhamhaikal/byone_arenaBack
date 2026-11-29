@@ -3,11 +3,12 @@
 # Kompatibel: Windows (PowerShell/Git Bash) & Linux/macOS
 # ==========================================
 
-.PHONY: help build run dev migrate db-shell tidy test test-coverage setup clean lint
+.PHONY: help build build-windows run dev migrate db-shell tidy test test-coverage setup clean lint verify-baseline
 
 # Variabel
 BINARY_NAME=byone-arena
 MAIN_PATH=./cmd/server
+VERSION?=$(shell sed -n 's/^var Version = "\(.*\)"/\1/p' pkg/version/version.go)
 
 ## help: Tampilkan bantuan perintah
 help:
@@ -20,6 +21,7 @@ help:
 	@echo "    make run        - Jalankan server langsung"
 	@echo "    make dev        - Jalankan dengan hot-reload (butuh Air)"
 	@echo "    make build      - Build binary"
+	@echo "    make build-windows - Buat installer Windows (NSIS)"
 	@echo "    make tidy       - Download & rapikan dependencies"
 	@echo "    make test       - Jalankan semua test"
 	@echo ""
@@ -47,9 +49,14 @@ tidy:
 
 ## build: Build binary
 build:
-	@echo ">> Membuild binary..."
-	go build -ldflags="-w -s" -o $(BINARY_NAME) $(MAIN_PATH)
+	@echo ">> Membuild binary v$(VERSION)..."
+	go build -ldflags="-w -s -X byone-arena/pkg/version.Version=$(VERSION)" -o $(BINARY_NAME) $(MAIN_PATH)
 	@echo ">> Build selesai: $(BINARY_NAME)"
+
+## build-windows: Build paket installer Windows (butuh NSIS + goversioninfo)
+build-windows:
+	@echo ">> Membuat paket Windows v$(VERSION)..."
+	VERSION=$(VERSION) ./scripts/build_windows.sh
 
 ## run: Jalankan server secara langsung
 run:
@@ -78,6 +85,11 @@ migrate:
 	@echo ">> Menjalankan migrasi database..."
 	@go run ./cmd/migrate/
 
+## verify-baseline: Pastikan baseline sama dengan seluruh migration
+verify-baseline:
+	@echo ">> Memverifikasi baseline database..."
+	./scripts/verify_baseline.sh
+
 ## db-shell: Masuk ke shell PostgreSQL
 db-shell:
 	@set -a; [ -f .env ] && . ./.env; set +a; \
@@ -86,7 +98,7 @@ db-shell:
 ## clean: Hapus file build
 clean:
 	@echo ">> Membersihkan file build..."
-	@rm -f $(BINARY_NAME) $(BINARY_NAME).exe
+	@rm -f $(BINARY_NAME) $(BINARY_NAME).exe byone-migrate byone-migrate.exe
 	@rm -rf tmp/ coverage.out coverage.html
 	@echo ">> Selesai."
 

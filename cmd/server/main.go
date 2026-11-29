@@ -1,7 +1,7 @@
 package main
 
 // @title           Byone Arena API
-// @version         1.0
+// @version         1.1
 // @description     API untuk sistem manajemen rental PlayStation Byone Arena. Mendukung realtime via WebSocket untuk aplikasi mobile dan TV Android.
 // @termsOfService  http://swagger.io/terms/
 
@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -39,12 +40,14 @@ import (
 	"byone-arena/internal/license"
 	pgRepo "byone-arena/internal/repository/postgres"
 	"byone-arena/internal/usecase"
+	"byone-arena/pkg/appdir"
 	"byone-arena/pkg/config"
 	"byone-arena/pkg/database"
 	"byone-arena/pkg/licensekey"
 	"byone-arena/pkg/logger"
 	"byone-arena/pkg/spname"
 	appValidator "byone-arena/pkg/validator"
+	"byone-arena/pkg/version"
 
 	docs "byone-arena/docs" // swagger docs
 
@@ -52,6 +55,9 @@ import (
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 )
+
+// serviceName harus sama dengan nama service yang dibuat installer.
+const serviceName = "ByoneArenaServer"
 
 // cleanupStaleNotifications membersihkan notifikasi yang sudah tidak relevan saat server start
 func cleanupStaleNotifications(db *gorm.DB, log *zap.Logger) {
@@ -80,18 +86,53 @@ func cleanupStaleNotifications(db *gorm.DB, log *zap.Logger) {
 }
 
 func main() {
+	appdir.Prepare()
+
+	if isWindowsService() {
+		if err := runWindowsService(); err != nil {
+			fmt.Fprintf(os.Stderr, "Gagal menjalankan Windows Service: %v\n", err)
+			os.Exit(1)
+		}
+		return
+	}
+
+	if err := runConsole(); err != nil {
+		fmt.Fprintf(os.Stderr, "\n  %v\n\n", err)
+		os.Exit(1)
+	}
+}
+
+func runConsole() error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return runServer(ctx)
+}
+
+// logOptions memilih output log: console untuk mode biasa, file untuk service.
+func logOptions() logger.Options {
+	if !isWindowsService() {
+		return logger.Options{Console: true}
+	}
+	base := strings.TrimSpace(os.Getenv("PROGRAMDATA"))
+	if base == "" {
+		base = `C:\ProgramData`
+	}
+	return logger.Options{
+		FilePath: filepath.Join(base, "ByoneArena", "logs", "server.log"),
+	}
+}
+
+func runServer(ctx context.Context) error {
 	// Load konfigurasi
 	cfg, err := config.Load()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Gagal load konfigurasi: %v\n", err)
-		os.Exit(1)
+		return fmt.Errorf("gagal load konfigurasi: %w", err)
 	}
 
 	// Inisialisasi logger
-	log, err := logger.New(cfg.AppEnv, cfg.LogLevel)
+	log, err := logger.NewWithOptions(cfg.AppEnv, cfg.LogLevel, logOptions())
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Gagal inisialisasi logger: %v\n", err)
-		os.Exit(1)
+		return fmt.Errorf("gagal inisialisasi logger: %w", err)
 	}
 	defer log.Sync()
 
@@ -103,14 +144,12 @@ func main() {
 	// Tolak kombinasi environment yang berbahaya (dev memakai DB produksi,
 	// atau production dijalankan dari workspace development).
 	if err := cfg.ValidateRuntime(); err != nil {
-		log.Error("Konfigurasi environment DITOLAK", zap.Error(err))
-		log.Sync()
-		fmt.Fprintf(os.Stderr, "\n  %v\n\n", err)
-		os.Exit(1)
+		return fmt.Errorf("konfigurasi environment ditolak: %w", err)
 	}
 
 	log.Info("Memulai Byone Arena API",
 		zap.String("app", cfg.AppName),
+		zap.String("version", cfg.AppVersion),
 		zap.String("env", cfg.AppEnv),
 		zap.String("port", cfg.Port),
 		zap.String("db", cfg.DBName),
@@ -125,7 +164,7 @@ func main() {
 	// Koneksi database
 	db, err := database.NewGormDB(cfg)
 	if err != nil {
-		log.Fatal("Gagal terhubung ke database", zap.Error(err))
+		return fmt.Errorf("gagal terhubung ke database %q: %w", cfg.DBName, err)
 	}
 	sqlDB, _ := db.DB()
 	defer sqlDB.Close()
@@ -226,7 +265,7 @@ func main() {
 	// Inisialisasi handler (delivery layer)
 	handlers := &router.Handlers{
 		Auth:          handler.NewAuthHandler(authUC, validate, db),
-		Console:       handler.NewConsoleHandler(consoleUC, validate, db),
+		Console:       handler.NewConsoleHandler(consoleUC, validate, db, licenseSvc),
 		Session:       handler.NewSessionHandler(sessionUC, validate, hub, db, licenseSvc),
 		Customer:      handler.NewCustomerHandler(customerUC, validate, db),
 		Payment:       handler.NewPaymentHandler(paymentUC, validate, hub, db),
@@ -280,7 +319,7 @@ func main() {
 	if cfg.DiscoveryEnabled {
 		discoveryCtx, discoveryCancel := context.WithCancel(context.Background())
 		defer discoveryCancel()
-		if err := discovery.Start(discoveryCtx, cfg.DiscoveryPort, cfg.Port, cfg.AppName, "1.0.0"); err != nil {
+		if err := discovery.Start(discoveryCtx, cfg.DiscoveryPort, cfg.Port, cfg.AppName, cfg.AppVersion); err != nil {
 			log.Warn("Discovery UDP gagal berjalan (pairing TV tetap bisa manual)", zap.Error(err))
 		} else {
 			log.Info("Discovery UDP aktif", zap.Int("port", cfg.DiscoveryPort))
@@ -297,29 +336,40 @@ func main() {
 	defer licenseCancel()
 	licenseSvc.StartHeartbeat(licenseCtx, log)
 
-	// Graceful shutdown
-	quit := make(chan os.Signal, 1)
-	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
-
+	// Jalankan HTTP server. Error Listen dikirim lewat channel agar bisa
+	// dilaporkan ke Windows Service dan tidak memanggil os.Exit langsung.
+	addr := ":" + cfg.Port
+	listenErr := make(chan error, 1)
 	go func() {
-		addr := ":" + cfg.Port
-		log.Info("Server berjalan", zap.String("address", addr))
-		if err := app.Listen(addr); err != nil {
-			log.Fatal("Server gagal berjalan", zap.Error(err))
+		if cfg.TLSCertFile != "" && cfg.TLSKeyFile != "" {
+			log.Info("Server berjalan (HTTPS)", zap.String("address", addr))
+			listenErr <- app.ListenTLS(addr, cfg.TLSCertFile, cfg.TLSKeyFile)
+			return
 		}
+		if cfg.AppEnv == "production" {
+			log.Warn("TLS langsung tidak aktif; pastikan reverse proxy melayani HTTPS")
+		}
+		log.Info("Server berjalan", zap.String("address", addr))
+		listenErr <- app.Listen(addr)
 	}()
 
-	<-quit
-	licenseCancel()
-	janitorCancel()
-	log.Info("Menerima sinyal shutdown, menghentikan server...")
+	select {
+	case <-ctx.Done():
+		log.Info("Menerima sinyal shutdown, menghentikan server...")
+	case err := <-listenErr:
+		if err != nil {
+			return fmt.Errorf("server gagal berjalan di port %s: %w", cfg.Port, err)
+		}
+		return nil
+	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	if err := app.ShutdownWithContext(ctx); err != nil {
+	if err := app.ShutdownWithContext(shutdownCtx); err != nil {
 		log.Error("Gagal shutdown server dengan baik", zap.Error(err))
 	}
 
-	log.Info("Server berhasil dihentikan")
+	log.Info("Server berhasil dihentikan", zap.String("version", version.Version))
+	return nil
 }

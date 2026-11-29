@@ -41,7 +41,7 @@ func TestVendorClientFlow(t *testing.T) {
 
 	client := NewVendorClient(server.URL, "9.9.9", 5*time.Second)
 	ctx := context.Background()
-	req, err := client.CreateActivationRequest(ctx, "instance-1", "PC Kasir", "Windows")
+	req, err := client.CreateActivationRequest(ctx, "instance-1", "hw-test", "PC Kasir", "Windows")
 	if err != nil || req.Code != "REQ-1" || req.Secret != "s3cret" {
 		t.Fatalf("create = %+v, err=%v", req, err)
 	}
@@ -49,7 +49,7 @@ func TestVendorClientFlow(t *testing.T) {
 	if err != nil || poll.Valid || poll.Status != "pending" {
 		t.Fatalf("poll = %+v, err=%v", poll, err)
 	}
-	hb, err := client.Heartbeat(ctx, "token", "instance-1")
+	hb, err := client.Heartbeat(ctx, "token", "instance-1", "hw-test", 4)
 	if err != nil || !hb.Valid {
 		t.Fatalf("heartbeat = %+v, err=%v", hb, err)
 	}
@@ -63,7 +63,7 @@ func TestVendorClientRejectsErrorEnvelope(t *testing.T) {
 	defer server.Close()
 
 	client := NewVendorClient(server.URL, "1.0.0", time.Second)
-	_, err := client.Heartbeat(context.Background(), "token", "instance")
+	_, err := client.Heartbeat(context.Background(), "token", "instance", "hw-test", 0)
 	if err == nil || !strings.Contains(err.Error(), "ditangguhkan") {
 		t.Fatalf("expected vendor error, got %v", err)
 	}

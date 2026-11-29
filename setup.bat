@@ -1,48 +1,41 @@
 @echo off
 chcp 65001 >nul
-title Byone Arena - Setup
+title Byone Arena - Setup Database
 
 echo =============================================
-echo    🎮 BYONE ARENA - SETUP DATABASE
+echo    BYONE ARENA - SETUP DATABASE
 echo =============================================
 echo.
 
 if not exist ".env" (
-    echo [1/3] Membuat file .env dari .env.example...
+    echo [1/2] Membuat file .env dari .env.example...
     copy .env.example .env >nul
     echo.
-    echo ⚠️  FILE .ENV SUDAH DIBUAT!
-    echo    Silakan edit file .env dengan Notepad:
-    echo    - DB_PASSWORD  = password PostgreSQL Anda
-    echo    - JWT_SECRET   = kata kunci rahasia (bebas)
+    echo    Silakan edit file .env:
+    echo    - DB_USER      = user PostgreSQL
+    echo    - DB_PASSWORD  = password PostgreSQL
+    echo    - DB_NAME      = nama database
     echo.
-    echo    Setelah diedit, TUTUP Notepad, lalu tekan ENTER di sini...
+    echo    Setelah diedit, tutup Notepad lalu tekan ENTER...
     start /wait notepad .env
     echo.
 )
 
-echo [2/3] Menjalankan setup database...
-echo.
-migrate.exe
+echo [2/2] Menjalankan migration...
+if exist "byone-migrate.exe" (
+    byone-migrate.exe -create-db
+) else (
+    go run ./cmd/migrate -create-db
+)
 if %ERRORLEVEL% NEQ 0 (
     echo.
-    echo ❌ SETUP GAGAL! Cek error di atas.
-    echo    Pastikan PostgreSQL sudah terinstall dan .env sudah benar.
+    echo [GAGAL] Periksa error di atas dan file .env.
     pause
     exit /b 1
 )
 
 echo.
-echo [3/3] Setup selesai!
-echo.
-echo =============================================
-echo    ✅ DATABASE SIAP PAKAI!
-echo =============================================
-echo.
-echo    Sekarang jalankan:  byone-server.exe
-echo    Lalu buka browser:  http://localhost:8080
-echo.
-echo    Username: admin
-echo    Password: password
+echo [OK] Database siap.
+echo      Jalankan byone-server.exe, lalu buka http://localhost:8080
 echo.
 pause

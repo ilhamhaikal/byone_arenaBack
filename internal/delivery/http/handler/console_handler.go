@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"byone-arena/internal/domain/entity"
+	"byone-arena/internal/license"
 	"byone-arena/internal/usecase"
 	"byone-arena/pkg/audit"
 	"byone-arena/pkg/deviceauth"
@@ -24,11 +25,12 @@ type ConsoleHandler struct {
 	consoleUC usecase.ConsoleUseCase
 	validator *validator.Validator
 	db        *gorm.DB
+	license   *license.Service
 }
 
 // NewConsoleHandler membuat instance baru ConsoleHandler
-func NewConsoleHandler(consoleUC usecase.ConsoleUseCase, v *validator.Validator, db *gorm.DB) *ConsoleHandler {
-	return &ConsoleHandler{consoleUC: consoleUC, validator: v, db: db}
+func NewConsoleHandler(consoleUC usecase.ConsoleUseCase, v *validator.Validator, db *gorm.DB, licenseSvc *license.Service) *ConsoleHandler {
+	return &ConsoleHandler{consoleUC: consoleUC, validator: v, db: db, license: licenseSvc}
 }
 
 // GetAll godoc
@@ -119,6 +121,11 @@ func (h *ConsoleHandler) Create(c *fiber.Ctx) error {
 	}
 	if err := h.validator.ValidateStruct(req); err != nil {
 		return response.BadRequest(c, validator.FormatError(err))
+	}
+	if h.license != nil {
+		if err := h.license.EnsureCanAddUnit(c.Context()); err != nil {
+			return response.Forbidden(c, err.Error())
+		}
 	}
 
 	console, err := h.consoleUC.CreateConsole(c.Context(), req)

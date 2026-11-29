@@ -14,6 +14,8 @@ import (
 	"strings"
 
 	"github.com/joho/godotenv"
+
+	"byone-arena/pkg/version"
 )
 
 // spPrefixPattern membatasi SP_PREFIX hanya huruf/angka dan diawali huruf,
@@ -27,6 +29,10 @@ type Config struct {
 	AppEnv   string
 	Port     string
 	LogLevel string
+
+	// TLS langsung (opsional). Jika kosong, gunakan reverse proxy HTTPS.
+	TLSCertFile string
+	TLSKeyFile  string
 
 	// Database
 	DBHost     string
@@ -83,10 +89,12 @@ func Load() (*Config, error) {
 	}
 
 	cfg := &Config{
-		AppName:  getEnv("APP_NAME", "Byone Arena"),
-		AppEnv:   getEnv("APP_ENV", "development"),
-		Port:     getEnv("PORT", "8080"),
-		LogLevel: getEnv("LOG_LEVEL", "info"),
+		AppName:     getEnv("APP_NAME", "Byone Arena"),
+		AppEnv:      getEnv("APP_ENV", "development"),
+		Port:        getEnv("PORT", "8080"),
+		LogLevel:    getEnv("LOG_LEVEL", "info"),
+		TLSCertFile: getEnv("TLS_CERT_FILE", ""),
+		TLSKeyFile:  getEnv("TLS_KEY_FILE", ""),
 
 		DBHost:     getEnv("DB_HOST", "localhost"),
 		DBPort:     getEnv("DB_PORT", "5432"),
@@ -102,7 +110,7 @@ func Load() (*Config, error) {
 		JWTExpireHours:  getEnvInt("JWT_EXPIRE_HOURS", 24),
 
 		UpdatesDir: getEnv("UPDATES_DIR", ""),
-		AppVersion: getEnv("APP_VERSION", "1.0.4"),
+		AppVersion: getEnv("APP_VERSION", version.Version),
 
 		LicensePublicKey:  getEnv("LICENSE_PUBLIC_KEY", ""),
 		LicenseTrialDays:  getEnvInt("LICENSE_TRIAL_DAYS", 14),
@@ -117,6 +125,9 @@ func Load() (*Config, error) {
 		DiscoveryPort:    getEnvInt("DISCOVERY_PORT", 47823),
 	}
 
+	if (cfg.TLSCertFile == "") != (cfg.TLSKeyFile == "") {
+		return nil, fmt.Errorf("TLS_CERT_FILE dan TLS_KEY_FILE harus diisi bersamaan")
+	}
 	if !spPrefixPattern.MatchString(cfg.SPPrefix) {
 		return nil, fmt.Errorf("SP_PREFIX tidak valid: %q (hanya boleh huruf/angka, harus diawali huruf)", cfg.SPPrefix)
 	}
@@ -166,7 +177,11 @@ func (c *Config) DSN() string {
 		" dbname=" + c.DBName +
 		" sslmode=" + c.DBSSLMode +
 		" statement_cache_capacity=0" +
-		" default_query_exec_mode=exec"
+		" default_query_exec_mode=exec" +
+		// Pastikan semua koneksi baru memakai schema public. Baseline SQL
+		// melakukan SET search_path sesi, dan koneksi pool tidak boleh
+		// mewarisi search_path kosong.
+		" search_path=public"
 }
 
 // PostgresDSN mengembalikan DSN dalam format URL

@@ -49,10 +49,10 @@ func (c *VendorClient) Enabled() bool { return c != nil && c.baseURL != "" }
 // VendorAPI adalah kontrak minimum integrasi license server vendor.
 type VendorAPI interface {
 	Enabled() bool
-	CreateActivationRequest(ctx context.Context, instanceID, machineLabel, osInfo string) (*VendorActivationRequest, error)
+	CreateActivationRequest(ctx context.Context, instanceID, hardwareID, machineLabel, osInfo string) (*VendorActivationRequest, error)
 	PollActivationRequest(ctx context.Context, code, secret string) (*VendorActivationPoll, error)
-	Activate(ctx context.Context, licenseKey, instanceID, machineLabel, osInfo string) (*VendorActivate, error)
-	Heartbeat(ctx context.Context, licenseToken, instanceID string) (*VendorHeartbeat, error)
+	Activate(ctx context.Context, licenseKey, instanceID, hardwareID, machineLabel, osInfo string) (*VendorActivate, error)
+	Heartbeat(ctx context.Context, licenseToken, instanceID, hardwareID string, unitsUsed int) (*VendorHeartbeat, error)
 }
 
 // VendorActivationRequest adalah respons pembuatan kode aktivasi.
@@ -174,10 +174,11 @@ func (c *VendorClient) post(ctx context.Context, path string, body, out any) err
 }
 
 // CreateActivationRequest meminta kode aktivasi sekali pakai ke vendor.
-func (c *VendorClient) CreateActivationRequest(ctx context.Context, instanceID, machineLabel, osInfo string) (*VendorActivationRequest, error) {
+func (c *VendorClient) CreateActivationRequest(ctx context.Context, instanceID, hardwareID, machineLabel, osInfo string) (*VendorActivationRequest, error) {
 	var out VendorActivationRequest
 	err := c.post(ctx, "/api/v1/activations/requests", map[string]any{
 		"instanceId":   instanceID,
+		"hardwareId":   hardwareID,
 		"machineLabel": machineLabel,
 		"appVersion":   c.appVersion,
 		"osInfo":       osInfo,
@@ -208,11 +209,12 @@ func (c *VendorClient) PollActivationRequest(ctx context.Context, code, secret s
 
 // Activate menukar kunci lisensi dengan token bertanda tangan terbaru.
 // Endpoint ini mewajibkan server billing terhubung ke internet.
-func (c *VendorClient) Activate(ctx context.Context, licenseKey, instanceID, machineLabel, osInfo string) (*VendorActivate, error) {
+func (c *VendorClient) Activate(ctx context.Context, licenseKey, instanceID, hardwareID, machineLabel, osInfo string) (*VendorActivate, error) {
 	var out VendorActivate
 	err := c.post(ctx, "/api/v1/activations/", map[string]any{
 		"licenseKey":   licenseKey,
 		"instanceId":   instanceID,
+		"hardwareId":   hardwareID,
 		"machineLabel": machineLabel,
 		"appVersion":   c.appVersion,
 		"osInfo":       osInfo,
@@ -228,12 +230,14 @@ func (c *VendorClient) Activate(ctx context.Context, licenseKey, instanceID, mac
 }
 
 // Heartbeat mengirim token lisensi untuk update last-seen dan revocation.
-func (c *VendorClient) Heartbeat(ctx context.Context, licenseToken, instanceID string) (*VendorHeartbeat, error) {
+func (c *VendorClient) Heartbeat(ctx context.Context, licenseToken, instanceID, hardwareID string, unitsUsed int) (*VendorHeartbeat, error) {
 	var out VendorHeartbeat
 	err := c.post(ctx, "/api/v1/activations/heartbeat", map[string]any{
 		"license":    licenseToken,
 		"instanceId": instanceID,
+		"hardwareId": hardwareID,
 		"appVersion": c.appVersion,
+		"unitsUsed":  unitsUsed,
 	}, &out)
 	if err != nil {
 		return nil, err

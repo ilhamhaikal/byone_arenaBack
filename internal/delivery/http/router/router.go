@@ -70,7 +70,7 @@ func Setup(app *fiber.App, h *Handlers, cfg *config.Config, db *gorm.DB) {
 	app.Get("/health", func(c *fiber.Ctx) error {
 		return response.OK(c, "Byone Arena API aktif", fiber.Map{
 			"status":  "ok",
-			"version": "1.0.0",
+			"version": cfg.AppVersion,
 			// Terlihat jelas instance ini memakai environment & DB yang mana.
 			"env": cfg.AppEnv,
 			"db":  cfg.DBName,
@@ -187,16 +187,16 @@ func Setup(app *fiber.App, h *Handlers, cfg *config.Config, db *gorm.DB) {
 	}), h.Device.Announce)
 
 	// Promo bonus yang berlaku hari ini — publik (dipakai TV & dialog sesi).
-	api.Get("/promo-bonuses/active", h.Promo.Active)
+	api.Get("/promo-bonuses/active", middleware.RequireValidLicense(h.LicenseSvc), h.Promo.Active)
 
 	// Routes publik lain — HARUS sebelum protected group
-	api.Get("/notifications", h.Notify.GetAllNotifications)
-	api.Get("/notifications/loop/status", h.Notify.LoopStatus)
+	api.Get("/notifications", middleware.RequireValidLicense(h.LicenseSvc), h.Notify.GetAllNotifications)
+	api.Get("/notifications/loop/status", middleware.RequireValidLicense(h.LicenseSvc), h.Notify.LoopStatus)
 
 	// Settings publik (dibaca tanpa login) — HARUS sebelum protected group,
 	// kalau tidak akan ikut terkena middleware auth (401) dan harga terbaca 0.
-	api.Get("/settings/membership", h.Settings.GetMembershipPrice)
-	api.Get("/settings/daily-price", h.Settings.GetDailyPrice)
+	api.Get("/settings/membership", middleware.RequireValidLicense(h.LicenseSvc), h.Settings.GetMembershipPrice)
+	api.Get("/settings/daily-price", middleware.RequireValidLicense(h.LicenseSvc), h.Settings.GetDailyPrice)
 
 	// Protected routes (memerlukan JWT)
 	protected := api.Group("",
@@ -377,8 +377,8 @@ func Setup(app *fiber.App, h *Handlers, cfg *config.Config, db *gorm.DB) {
 	customers.Post("/:id/membership", middleware.RequireWrite("member"), h.Customer.SellMembership)
 	customers.Get("/:id/loyalty", h.Customer.GetLoyalty)
 
-	// Payment routes
-	payments := protected.Group("/payments")
+	// Payment routes — baca dan tulis hanya untuk user dengan akses menu Rental.
+	payments := protected.Group("/payments", middleware.RequirePermission("rental"))
 	payments.Get("/pending", h.Payment.GetPendingExtensions) // list pending extend payments — HARUS sebelum /:id
 	payments.Get("/:id", h.Payment.GetByID)
 	payments.Post("/", middleware.RequireWrite("rental"), h.Payment.Create)

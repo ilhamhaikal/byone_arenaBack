@@ -9,20 +9,27 @@ import (
 	"github.com/gofiber/fiber/v2"
 )
 
-// licenseWriteAllowlist adalah operasi yang tetap boleh dilakukan saat lisensi
-// berakhir agar operasional bisa ditutup dengan aman (mis. mengakhiri sesi,
-// menerima pembayaran, menutup shift, melepas perangkat, dan aktivasi lisensi).
-func licenseWriteAllowed(path string) bool {
+// licenseAccessAllowed adalah endpoint yang tetap boleh dipanggil sebelum
+// lisensi aktif: login/profil, pengelolaan lisensi, dan ganti password awal.
+func licenseAccessAllowed(path string) bool {
 	path = strings.TrimRight(path, "/")
-	prefixes := []string{
+	for _, prefix := range []string{
 		"/api/v1/license/",
 		"/api/v1/auth/",
 		"/api/v1/users/change-password",
-		"/api/v1/payments",
-		"/api/v1/shifts",
-		"/api/v1/devices/",
+	} {
+		if strings.HasPrefix(path, prefix) {
+			return true
+		}
 	}
-	for _, prefix := range prefixes {
+	return false
+}
+
+// licenseClosingAllowed memungkinkan penutupan operasional saat lisensi sudah
+// tidak aktif (expired/suspended/revoked), tanpa membuka menu baru.
+func licenseClosingAllowed(path string) bool {
+	path = strings.TrimRight(path, "/")
+	for _, prefix := range []string{"/api/v1/payments", "/api/v1/shifts", "/api/v1/devices/"} {
 		if strings.HasPrefix(path, prefix) {
 			return true
 		}
@@ -43,16 +50,21 @@ func LicenseGate(svc *license.Service) fiber.Handler {
 		if svc == nil {
 			return c.Next()
 		}
-		switch c.Method() {
-		case fiber.MethodGet, fiber.MethodHead, fiber.MethodOptions:
-			return c.Next()
-		}
-		if licenseWriteAllowed(c.Path()) {
+		if c.Method() == fiber.MethodOptions {
 			return c.Next()
 		}
 		st := svc.Status(c.Context())
 		if st.CanStartBusiness {
 			return c.Next()
+		}
+		if licenseAccessAllowed(c.Path()) {
+			return c.Next()
+		}
+		switch st.State {
+		case license.StateExpired, license.StateSuspended, license.StateRevoked, license.StateInactive:
+			if licenseClosingAllowed(c.Path()) {
+				return c.Next()
+			}
 		}
 		return response.ForbiddenCode(c, "LICENSE_REQUIRED", st.Message)
 	}

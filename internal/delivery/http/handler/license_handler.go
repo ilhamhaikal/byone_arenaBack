@@ -62,7 +62,16 @@ func (h *LicenseHandler) Activate(c *fiber.Ctx) error {
 	}
 
 	key := strings.TrimSpace(req.LicenseKey)
-	st, warnings, err := h.svc.ActivateOnline(c.Context(), key, req.Force)
+	// Token .lic bertanda tangan dapat diaktifkan offline di LAN. Kunci teks
+	// BYA-... tetap memerlukan koneksi ke license server vendor.
+	var st *license.Status
+	var warnings []string
+	var err error
+	if license.IsSignedToken(key) {
+		st, warnings, err = h.svc.Activate(c.Context(), key, req.Force)
+	} else {
+		st, warnings, err = h.svc.ActivateOnline(c.Context(), key, req.Force)
+	}
 
 	// Perlu konfirmasi (downgrade masa berlaku/unit) — bukan error fatal.
 	if errors.Is(err, license.ErrNeedsConfirmation) {

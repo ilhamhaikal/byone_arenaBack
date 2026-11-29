@@ -35,12 +35,32 @@ type Payload struct {
 	IssuedAt  time.Time `json:"issuedAt"`
 	ExpiresAt time.Time `json:"expiresAt"`
 	// InstanceID mengikat lisensi ke satu server (UUID milik server klien).
-	InstanceID      string `json:"instanceId"`
+	InstanceID string `json:"instanceId"`
+	// HardwareID mengikat lisensi ke fingerprint perangkat. Kosong pada
+	// lisensi lama agar tetap kompatibel.
+	HardwareID      string `json:"hardwareId,omitempty"`
 	ParentLicenseID string `json:"parentLicenseId,omitempty"`
 }
 
 // Unlimited true bila lisensi tidak membatasi jumlah unit.
 func (p Payload) Unlimited() bool { return p.MaxUnits == 0 }
+
+// ValidateHardware memastikan lisensi baru tidak dipakai di perangkat lain.
+// Lisensi lama tanpa HardwareID tetap diterima (kompatibilitas).
+func ValidateHardware(p *Payload, hardwareID string) error {
+	if p == nil {
+		return errors.New("payload lisensi kosong")
+	}
+	expected := strings.ToLower(strings.TrimSpace(p.HardwareID))
+	if expected == "" {
+		return nil
+	}
+	actual := strings.ToLower(strings.TrimSpace(hardwareID))
+	if actual == "" || expected != actual {
+		return errors.New("lisensi ini diterbitkan untuk perangkat lain")
+	}
+	return nil
+}
 
 // Sign membuat teks lisensi bertanda tangan dari payload.
 func Sign(p Payload, priv ed25519.PrivateKey) (string, error) {
