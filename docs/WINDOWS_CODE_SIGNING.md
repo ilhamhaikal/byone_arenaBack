@@ -34,13 +34,13 @@ go install github.com/josephspurrier/goversioninfo/cmd/goversioninfo@latest
 sudo apt-get install -y nsis osslsigncode
 
 # setiap rilis
-VERSION=1.1.1 ./scripts/build_windows.sh
+VERSION=1.1.2 ./scripts/build_windows.sh
 ```
 
 Hasil:
 
 ```text
-dist/windows/byone-arena-setup-1.1.1.exe
+dist/windows/byone-arena-setup-1.1.2.exe
 dist/windows/payload/byone-server.exe
 dist/windows/payload/byone-migrate.exe
 dist/windows/SHA256SUMS.txt
@@ -54,7 +54,7 @@ berikut diisi:
 ```bash
 SIGN_PFX=/path/ke/cert.pfx \
 SIGN_PFX_PASSWORD='password-pfx' \
-VERSION=1.1.1 \
+VERSION=1.1.2 \
 ./scripts/build_windows.sh
 ```
 
@@ -73,7 +73,7 @@ signtool sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /a ^
 signtool sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /a ^
   "dist\windows\payload\byone-migrate.exe"
 signtool sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /a ^
-  "dist\windows\byone-arena-setup-1.1.1.exe"
+  "dist\windows\byone-arena-setup-1.1.2.exe"
 ```
 
 ### Manual (Linux, osslsigncode)
@@ -124,8 +124,8 @@ Jika file berubah (versi baru), mungkin perlu lapor lagi.
 
 ## 7. Checklist setiap rilis
 
-- [ ] Naikkan `pkg/version/version.go` (mis. `1.1.1`).
-- [ ] Jalankan `VERSION=1.1.1 ./scripts/build_windows.sh`.
+- [ ] Naikkan `pkg/version/version.go` (mis. `1.1.2`).
+- [ ] Jalankan `VERSION=1.1.2 ./scripts/build_windows.sh`.
 - [ ] (Disarankan) tanda tangani dengan `SIGN_PFX`.
 - [ ] Uji installer di Windows 10/11 bersih: database baru, service jalan,
       dashboard terbuka, reboot tetap jalan.

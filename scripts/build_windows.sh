@@ -10,7 +10,7 @@
 #
 # Pemakaian:
 #   ./scripts/build_windows.sh                  # versi dari pkg/version/version.go
-#   VERSION=1.1.1 ./scripts/build_windows.sh
+#   VERSION=1.1.2 ./scripts/build_windows.sh
 #
 # Code signing (opsional tetapi sangat disarankan):
 #   SIGN_PFX=/path/cert.pfx SIGN_PFX_PASSWORD=rahasia ./scripts/build_windows.sh
@@ -28,14 +28,14 @@ cd "$ROOT"
 DEFAULT_VERSION="$(sed -n 's/^var Version = "\(.*\)"/\1/p' pkg/version/version.go)"
 VERSION="${VERSION:-$DEFAULT_VERSION}"
 if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-  echo "ERROR: VERSION harus format x.y.z (contoh 1.1.1)" >&2
+  echo "ERROR: VERSION harus format x.y.z (contoh 1.1.2)" >&2
   exit 1
 fi
 
 DIST="$ROOT/dist/windows"
 PAYLOAD="$DIST/payload"
 PKG="$ROOT/packaging/windows"
-LICENSE_URL="${LICENSE_SERVER_URL:-https://license.byonebilling.id}"
+LICENSE_URL="${LICENSE_SERVER_URL:-https://byonebilling.id}"
 
 command -v go >/dev/null || { echo "ERROR: go tidak ditemukan" >&2; exit 1; }
 command -v goversioninfo >/dev/null || {

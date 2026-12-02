@@ -49,6 +49,8 @@ type Handlers struct {
 	Audit         *handler.AuditHandler
 	Promo         *handler.PromoHandler
 	License       *handler.LicenseHandler
+	Deposit       *handler.DepositHandler
+	Receivable    *handler.ReceivableHandler
 	LicenseSvc    *license.Service
 	Hub           *wsHandler.Hub
 }
@@ -212,6 +214,23 @@ func Setup(app *fiber.App, h *Handlers, cfg *config.Config, db *gorm.DB) {
 	// Audit trail aksi sensitif — admin & superadmin.
 	protected.Get("/audit-logs", middleware.AdminOnly(), h.Audit.List)
 
+	// Setoran tunai — rental dan food dipisah di service/API.
+	deposits := protected.Group("/deposits",
+		middleware.RequirePermission("deposit"),
+	)
+	deposits.Get("/summary", h.Deposit.Summary)
+	deposits.Get("/", h.Deposit.List)
+	deposits.Post("/", middleware.RequirePermission("deposit.write"), h.Deposit.Create)
+	deposits.Post("/:id/confirm", middleware.AdminOnly(), h.Deposit.Confirm)
+	deposits.Post("/:id/reject", middleware.AdminOnly(), h.Deposit.Reject)
+
+	// Piutang pending & serah terima antar kasir/shift/admin.
+	receivables := protected.Group("/receivables", middleware.RequirePermission("rental"))
+	receivables.Get("/", h.Receivable.List)
+	receivables.Get("/targets", h.Receivable.Targets)
+	receivables.Get("/handovers", h.Receivable.History)
+	receivables.Post("/handover", middleware.RequireWrite("rental"), h.Receivable.Handover)
+
 	// Dashboard summary — memerlukan autentikasi
 	protected.Get("/dashboard/summary", h.Dashboard.GetSummary)
 	protected.Get("/dashboard/revenue-chart", h.Dashboard.GetRevenueChart)
@@ -219,6 +238,7 @@ func Setup(app *fiber.App, h *Handlers, cfg *config.Config, db *gorm.DB) {
 	// Report routes — butuh akses menu Laporan
 	reports := protected.Group("/reports", middleware.RequirePermission("report"))
 	reports.Get("/summary", h.Report.GetSummary)
+	reports.Get("/deposits", h.Report.GetDepositReport)
 	reports.Get("/staff", middleware.AdminOnly(), h.Report.GetStaffReport)
 	reports.Get("/promo-bonus", h.Promo.PromoReport)
 

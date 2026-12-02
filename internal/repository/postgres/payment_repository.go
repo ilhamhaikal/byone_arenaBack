@@ -92,9 +92,15 @@ func (r *paymentRepository) Create(ctx context.Context, payment *entity.Payment)
 			return err
 		}
 		if payment.CreatedBy != nil {
+			now := time.Now()
 			return tx.Model(&entity.Payment{}).
 				Where("id = ?", result.PaymentID).
-				Update("created_by", *payment.CreatedBy).Error
+				Updates(map[string]any{
+					"created_by":  *payment.CreatedBy,
+					"received_by": *payment.CreatedBy,
+					"received_at": now,
+					"updated_at":  now,
+				}).Error
 		}
 		return nil
 	})

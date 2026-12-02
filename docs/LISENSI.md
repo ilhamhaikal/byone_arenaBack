@@ -60,8 +60,8 @@ aktivasi lisensi baru.
 Tambahkan ke `.env` server billing:
 
 ```env
-APP_VERSION=1.1.1
-LICENSE_SERVER_URL=https://license.byonebilling.id
+APP_VERSION=1.1.2
+LICENSE_SERVER_URL=https://byonebilling.id
 LICENSE_HTTP_TIMEOUT_SECONDS=10
 LICENSE_HEARTBEAT_MINUTES=30
 ```

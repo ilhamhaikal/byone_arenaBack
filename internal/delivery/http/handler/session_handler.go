@@ -694,9 +694,19 @@ func (h *SessionHandler) Extend(c *fiber.Ctx) error {
 			return err
 		}
 		if createdBy != nil {
+			updates := map[string]any{"created_by": *createdBy}
+			if req.PayNow {
+				// Uang langsung diterima oleh pencatat pembayaran.
+				updates["received_by"] = *createdBy
+				updates["received_at"] = time.Now()
+			} else {
+				// Belum dibayar: pencatat menjadi penanggung jawab penagihan.
+				updates["responsible_user_id"] = *createdBy
+				updates["responsible_since"] = time.Now()
+			}
 			if err := tx.Model(&entity.Payment{}).
 				Where("id = ?", result.PaymentID).
-				Update("created_by", *createdBy).Error; err != nil {
+				Updates(updates).Error; err != nil {
 				return err
 			}
 		}

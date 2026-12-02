@@ -32,7 +32,7 @@ SetCompressor /SOLID lzma
 !define SERVICE_NAME "ByoneArenaServer"
 !define PORT         "8080"
 !ifndef LICENSE_URL
-  !define LICENSE_URL "https://license.byonebilling.id"
+  !define LICENSE_URL "https://byonebilling.id"
 !endif
 
 Name "${APPNAME} ${VERSION}"

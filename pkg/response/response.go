@@ -11,10 +11,11 @@ type Response struct {
 
 // ErrorResponse adalah struktur standar untuk respons error
 type ErrorResponse struct {
-	Success bool   `json:"success"`
-	Message string `json:"message"`
-	Code    string `json:"code,omitempty"`
-	Error   string `json:"error,omitempty"`
+	Success bool        `json:"success"`
+	Message string      `json:"message"`
+	Code    string      `json:"code,omitempty"`
+	Error   string      `json:"error,omitempty"`
+	Data    interface{} `json:"data,omitempty"`
 }
 
 // OK mengirim respons sukses dengan status 200
@@ -66,6 +67,20 @@ func ForbiddenCode(c *fiber.Ctx, code, message string) error {
 		Success: false,
 		Message: message,
 		Code:    code,
+	})
+}
+
+// ConflictCode mengirim error 409 dengan kode mesin.
+func ConflictCode(c *fiber.Ctx, code, message string) error {
+	return c.Status(fiber.StatusConflict).JSON(ErrorResponse{
+		Success: false, Message: message, Code: code,
+	})
+}
+
+// ConflictCodeData mengirim error 409 dengan kode dan data tambahan.
+func ConflictCodeData(c *fiber.Ctx, code, message string, data interface{}) error {
+	return c.Status(fiber.StatusConflict).JSON(ErrorResponse{
+		Success: false, Message: message, Code: code, Data: data,
 	})
 }
 

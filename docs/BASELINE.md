@@ -15,12 +15,13 @@ satu. Setelah baseline, `byone-migrate.exe` tetap memeriksa folder
 > Folder ini **tidak di-commit ke GitHub** dan hanya disertakan di paket
 > installer. Jangan mengedit database client secara manual.
 
-## Cakupan saat ini (v1.1.1)
+## Cakupan saat ini (v1.1.2)
 
-- Setara dengan `migrations/000001` sampai `000061`, `000065`, dan `000066`.
+- Setara dengan `migrations/000001` sampai `000061`, `000065`, `000066`, `000067`, `000068`, dan `000069`.
 - `000062`–`000064` sudah dihapus pada refactor lisensi dan tidak dipakai lagi.
-- Berisi function `byoneUpdateLicenseToken` (dari `000065`) dan hitungan unit konsol (dari `000066`).
-- Record migrasi di tabel `migrations`: 63 baris (000001–000061 + 000065 + 000066).
+- Berisi function `byoneUpdateLicenseToken` (dari `000065`), hitungan unit konsol (dari `000066`),
+  tabel setoran tunai `cash_deposits`/`cash_deposit_items` (dari `000067`), kolom penerima kas dan tabel serah terima piutang `receivable_handovers` (dari `000068`), serta seluruh function setoran/piutang/laporan setoran (dari `000069`).
+- Record migrasi di tabel `migrations`: 66 baris (000001–000061 + 000065 + 000066 + 000067 + 000068 + 000069).
 
 ## Kapan baseline harus diperbarui
 

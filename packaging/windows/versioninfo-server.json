@@ -22,14 +22,14 @@
     "Comments": "Backend API Byone Arena",
     "CompanyName": "Byone Arena",
     "FileDescription": "Byone Arena Server",
-    "FileVersion": "1.1.1.0",
+    "FileVersion": "1.1.2.0",
     "InternalName": "byone-server",
     "LegalCopyright": "Copyright (c) 2026 Byone Arena",
     "LegalTrademarks": "",
     "OriginalFilename": "byone-server.exe",
     "PrivateBuild": "",
     "ProductName": "Byone Arena",
-    "ProductVersion": "1.1.1",
+    "ProductVersion": "1.1.2",
     "SpecialBuild": ""
   },
   "VarFileInfo": {

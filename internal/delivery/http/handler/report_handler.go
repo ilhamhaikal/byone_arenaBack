@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"sort"
 	"time"
 
@@ -126,6 +127,19 @@ func (h *ReportHandler) GetStaffReport(c *fiber.Ctx) error {
 		}
 	}
 
+	// Jadwal shift aktif per user untuk menilai ketepatan waktu.
+	shiftMap := make(map[uuid.UUID][]entity.Shift)
+	if len(ids) > 0 {
+		var shifts []entity.Shift
+		_ = h.db.WithContext(c.Context()).
+			Where("user_id IN ? AND status = ?", ids, entity.ShiftStatusActive).
+			Find(&shifts).Error
+		for _, shift := range shifts {
+			shiftMap[shift.UserID] = append(shiftMap[shift.UserID], shift)
+		}
+	}
+	loc := reportLocation()
+
 	staffMap := make(map[string]*entity.StaffReportUser)
 	var unknown *entity.StaffReportUser
 
@@ -182,13 +196,15 @@ func (h *ReportHandler) GetStaffReport(c *fiber.Ctx) error {
 
 	for _, row := range loginRows {
 		u := ensureUser(&row.UserID)
-		day := ensureDay(u, row.LoginAt.Format("2006-01-02"))
-		day.Sessions = append(day.Sessions, entity.StaffLoginSession{
+		day := ensureDay(u, row.LoginAt.In(loc).Format("2006-01-02"))
+		session := entity.StaffLoginSession{
 			LoginAt:         row.LoginAt,
 			LogoutAt:        row.LogoutAt,
 			DurationMinutes: row.DurationMinutes,
 			StillLoggedIn:   row.StillLoggedIn,
-		})
+		}
+		applyShiftAttendance(&session, shiftMap[row.UserID], loc)
+		day.Sessions = append(day.Sessions, session)
 	}
 
 	staff := make([]entity.StaffReportUser, 0, len(staffMap))
@@ -225,6 +241,128 @@ func (h *ReportHandler) GetStaffReport(c *fiber.Ctx) error {
 	})
 }
 
+func reportLocation() *time.Location {
+	loc, err := time.LoadLocation("Asia/Jakarta")
+	if err != nil {
+		return time.FixedZone("WIB", 7*60*60)
+	}
+	return loc
+}
+
+// applyShiftAttendance membandingkan jam login/logout dengan jadwal shift
+// aktif user. Pengguna tanpa shift tetap punya catatan login/logout, tetapi
+// tidak dinilai ketepatan waktunya.
+func applyShiftAttendance(s *entity.StaffLoginSession, shifts []entity.Shift, loc *time.Location) {
+	if len(shifts) == 0 {
+		s.AttendanceStatus = "tanpa_shift"
+		return
+	}
+	login := s.LoginAt.In(loc)
+	day := time.Date(login.Year(), login.Month(), login.Day(), 0, 0, 0, 0, loc)
+
+	type candidate struct {
+		shift    entity.Shift
+		start    time.Time
+		end      time.Time
+		contains bool
+		distance time.Duration
+	}
+	var best *candidate
+	var fallback24 *candidate
+
+	for _, shift := range shifts {
+		if shift.Status != entity.ShiftStatusActive {
+			continue
+		}
+		if shift.Is24Hour {
+			start := day
+			end := day.Add(24 * time.Hour)
+			fallback24 = &candidate{shift: shift, start: start, end: end, contains: true}
+			continue
+		}
+		// Shift normal hanya pada hari login; shift lewat tengah malam bisa
+		// dimulai kemarin.
+		bases := []time.Time{day}
+		if shift.StartHour > shift.EndHour {
+			bases = append(bases, day.AddDate(0, 0, -1))
+		}
+		for _, base := range bases {
+			start := base.Add(time.Duration(shift.StartHour) * time.Hour)
+			end := base.Add(time.Duration(shift.EndHour) * time.Hour)
+			if !end.After(start) {
+				end = end.Add(24 * time.Hour)
+			}
+			// Login setelah shift berakhir dianggap di luar jadwal, bukan
+			// "terlambat berjam-jam".
+			if !login.Before(end) {
+				continue
+			}
+			dist := login.Sub(start)
+			if dist < -12*time.Hour || dist > 12*time.Hour {
+				continue
+			}
+			contains := !login.Before(start) && login.Before(end)
+			abs := dist
+			if abs < 0 {
+				abs = -abs
+			}
+			if contains {
+				abs = 0
+			}
+			if best == nil || abs < best.distance {
+				best = &candidate{
+					shift: shift, start: start, end: end,
+					contains: contains, distance: abs,
+				}
+			}
+		}
+	}
+
+	if best == nil {
+		if fallback24 != nil {
+			best = fallback24
+		} else {
+			s.AttendanceStatus = "di_luar_jadwal"
+			return
+		}
+	}
+
+	s.ScheduledStart = &best.start
+	s.ScheduledEnd = &best.end
+	s.ShiftName = best.shift.Name
+	s.Is24Hour = best.shift.Is24Hour
+	s.ShiftStart = best.start.Format("15:04")
+	s.ShiftEnd = best.end.Format("15:04")
+
+	if best.shift.Is24Hour {
+		// Shift 24 jam: bebas datang/pulang, tidak ada penilaian terlambat.
+		s.AttendanceStatus = "bebas_shift"
+		return
+	}
+
+	if login.After(best.start) {
+		s.LateMinutes = int(login.Sub(best.start).Minutes())
+	}
+	if s.LogoutAt != nil && s.LogoutAt.Before(best.end) {
+		s.EarlyLeaveMinutes = int(best.end.Sub(*s.LogoutAt).Minutes())
+	}
+
+	switch {
+	case s.StillLoggedIn && s.LateMinutes > 0:
+		s.AttendanceStatus = "terlambat"
+	case s.StillLoggedIn:
+		s.AttendanceStatus = "masih_login"
+	case s.LateMinutes > 0 && s.EarlyLeaveMinutes > 0:
+		s.AttendanceStatus = "terlambat_pulang_cepat"
+	case s.LateMinutes > 0:
+		s.AttendanceStatus = "terlambat"
+	case s.EarlyLeaveMinutes > 0:
+		s.AttendanceStatus = "pulang_cepat"
+	default:
+		s.AttendanceStatus = "tepat_waktu"
+	}
+}
+
 func finalizeStaffUser(u *entity.StaffReportUser) {
 	sort.Slice(u.Days, func(i, j int) bool { return u.Days[i].Date < u.Days[j].Date })
 	for i := range u.Days {
@@ -249,4 +387,110 @@ func finalizeStaffUser(u *entity.StaffReportUser) {
 	}
 	u.Totals.Total = u.Totals.Rental + u.Totals.Food + u.Totals.DailyRental + u.Totals.Membership + u.Totals.Game
 	u.Totals.TotalTrx = u.Totals.RentalTrx + u.Totals.FoodTrx + u.Totals.DailyRentalTrx + u.Totals.MembershipTrx + u.Totals.GameTrx
+}
+
+// GetDepositReport godoc
+// @Summary      Laporan setoran rental & makanan
+// @Description  Rekap kas tunai, setoran kasir, setoran admin, saldo belum disetor, dan rincian setiap setoran.
+// @Tags         Laporan
+// @Produce      json
+// @Security     BearerAuth
+// @Param        startDate  query  string  false  "Tanggal mulai (YYYY-MM-DD)"
+// @Param        endDate    query  string  false  "Tanggal akhir (YYYY-MM-DD)"
+// @Param        type       query  string  false  "rental|food (kosong = keduanya)"
+// @Success      200  {object}  response.Response{data=entity.DepositReport}
+// @Router       /api/v1/reports/deposits [get]
+func (h *ReportHandler) GetDepositReport(c *fiber.Ctx) error {
+	loc := reportLocation()
+	now := time.Now().In(loc)
+	startDate := c.Query("startDate", "")
+	endDate := c.Query("endDate", "")
+	if startDate == "" {
+		startDate = now.AddDate(0, 0, -30).Format("2006-01-02")
+	}
+	if endDate == "" {
+		endDate = now.Format("2006-01-02")
+	}
+	start, err := time.ParseInLocation("2006-01-02", startDate, loc)
+	if err != nil {
+		return response.BadRequest(c, "Tanggal mulai tidak valid")
+	}
+	end, err := time.ParseInLocation("2006-01-02", endDate, loc)
+	if err != nil {
+		return response.BadRequest(c, "Tanggal akhir tidak valid")
+	}
+	if end.Before(start) {
+		return response.BadRequest(c, "Tanggal akhir harus setelah tanggal mulai")
+	}
+	endExclusive := end.AddDate(0, 0, 1)
+
+	depositType := c.Query("type", "")
+	if depositType != "" && depositType != "rental" && depositType != "food" {
+		return response.BadRequest(c, "Jenis setoran harus rental atau food")
+	}
+
+	var deposits []entity.DepositReportRow
+	if err := h.db.WithContext(c.Context()).Raw(
+		"SELECT * FROM "+spname.Ident("DepositReportRows")+"(?, ?, ?)",
+		start, endExclusive, depositType,
+	).Scan(&deposits).Error; err != nil {
+		return response.BadRequest(c, err.Error())
+	}
+	if deposits == nil {
+		deposits = []entity.DepositReportRow{}
+	}
+
+	var handovers []entity.DepositHandoverRow
+	if err := h.db.WithContext(c.Context()).Raw(
+		"SELECT * FROM "+spname.Ident("DepositReportHandovers")+"(?, ?)",
+		start, endExclusive,
+	).Scan(&handovers).Error; err != nil {
+		return response.BadRequest(c, err.Error())
+	}
+	if handovers == nil {
+		handovers = []entity.DepositHandoverRow{}
+	}
+
+	report := entity.DepositReport{
+		Period: entity.ReportPeriod{
+			StartDate: startDate,
+			EndDate:   endDate,
+			TotalDays: int(end.Sub(start).Hours()/24) + 1,
+		},
+		Summary: entity.DepositReportSummary{
+			Rental: h.depositTypeSummary(c.Context(), "rental", start, endExclusive),
+			Food:   h.depositTypeSummary(c.Context(), "food", start, endExclusive),
+		},
+		Deposits:    deposits,
+		Handovers:   handovers,
+		GeneratedAt: time.Now(),
+	}
+	return response.OK(c, "Laporan setoran berhasil diambil", report)
+}
+
+func (h *ReportHandler) depositTypeSummary(ctx context.Context, depositType string, start, end time.Time) entity.DepositReportTypeSummary {
+	var row struct {
+		CashRevenue      float64 `gorm:"column:cash_revenue"`
+		CashierDeposits  float64 `gorm:"column:cashier_deposits"`
+		AdminDeposits    float64 `gorm:"column:admin_deposits"`
+		PendingDeposits  float64 `gorm:"column:pending_deposits"`
+		Outstanding      float64 `gorm:"column:outstanding"`
+		CashierConfirmed int     `gorm:"column:cashier_confirmed"`
+		AdminConfirmed   int     `gorm:"column:admin_confirmed"`
+		PendingCount     int     `gorm:"column:pending_count"`
+	}
+	_ = h.db.WithContext(ctx).Raw(
+		"SELECT * FROM "+spname.Ident("DepositReportSummary")+"(?, ?, ?)",
+		depositType, start, end,
+	).Scan(&row).Error
+	return entity.DepositReportTypeSummary{
+		CashRevenue:      row.CashRevenue,
+		CashierDeposits:  row.CashierDeposits,
+		AdminDeposits:    row.AdminDeposits,
+		PendingDeposits:  row.PendingDeposits,
+		Outstanding:      row.Outstanding,
+		CashierConfirmed: row.CashierConfirmed,
+		AdminConfirmed:   row.AdminConfirmed,
+		PendingCount:     row.PendingCount,
+	}
 }

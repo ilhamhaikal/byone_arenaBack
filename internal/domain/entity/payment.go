@@ -41,8 +41,15 @@ type Payment struct {
 	Notes              string        `json:"notes,omitempty"    gorm:"type:text"`
 	// CreatedBy = petugas yang membuat/mencatat pembayaran.
 	CreatedBy *uuid.UUID `json:"createdBy,omitempty" gorm:"type:uuid;index"`
-	CreatedAt time.Time  `json:"createdAt"       gorm:"autoCreateTime"`
-	UpdatedAt time.Time  `json:"updatedAt"       gorm:"autoUpdateTime"`
+	// ReceivedBy = petugas yang benar-benar menerima uang saat pembayaran
+	// dikonfirmasi. Ini yang dipakai untuk atribusi kas/setoran.
+	ReceivedBy *uuid.UUID `json:"receivedBy,omitempty" gorm:"column:received_by;type:uuid;index"`
+	ReceivedAt *time.Time `json:"receivedAt,omitempty" gorm:"column:received_at"`
+	// ResponsibleUserID = penanggung jawab penagihan untuk payment pending.
+	ResponsibleUserID *uuid.UUID `json:"responsibleUserId,omitempty" gorm:"column:responsible_user_id;type:uuid;index"`
+	ResponsibleSince  *time.Time `json:"responsibleSince,omitempty"  gorm:"column:responsible_since"`
+	CreatedAt         time.Time  `json:"createdAt"       gorm:"autoCreateTime"`
+	UpdatedAt         time.Time  `json:"updatedAt"       gorm:"autoUpdateTime"`
 
 	// Relasi
 	Session *Session `json:"session,omitempty"  gorm:"foreignKey:SessionID"`

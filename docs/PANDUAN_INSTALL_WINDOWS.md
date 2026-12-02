@@ -24,7 +24,7 @@ Arena akan membuatnya.
 
 ## 2. Jalankan Installer Byone Arena
 
-1. Klik dua kali `byone-arena-setup-1.1.1.exe`.
+1. Klik dua kali `byone-arena-setup-1.1.2.exe`.
 2. Jika muncul **"Windows protected your PC"**:
    - Klik **More info** → **Run anyway** (hanya jika file berasal dari kami
      dan checksum-nya cocok), atau
@@ -70,7 +70,7 @@ Password: admin123
 | Pengaturan | Nilai |
 |---|---|
 | Port backend | `8080` |
-| License server | `https://license.byonebilling.id` |
+| License server | `https://byonebilling.id` |
 | JWT secret | dibuat otomatis di `C:\ProgramData\ByoneArena\jwt.secret` |
 | Public key lisensi | tertanam di binary |
 | Database timezone | `Asia/Jakarta` |
@@ -194,17 +194,17 @@ tidak diperlukan lagi.
 ## 9. Untuk Vendor: Membuat Installer
 
 ```bash
-VERSION=1.1.1 ./scripts/build_windows.sh
+VERSION=1.1.2 ./scripts/build_windows.sh
 
 # dengan code signing
 SIGN_PFX=/path/cert.pfx SIGN_PFX_PASSWORD=rahasia \
-  VERSION=1.1.1 ./scripts/build_windows.sh
+  VERSION=1.1.2 ./scripts/build_windows.sh
 ```
 
 Hasil di `dist/windows/`:
 
 ```text
-byone-arena-setup-1.1.1.exe
+byone-arena-setup-1.1.2.exe
 payload/byone-server.exe
 payload/byone-migrate.exe
 SHA256SUMS.txt

@@ -148,6 +148,17 @@ type StaffLoginSession struct {
 	LogoutAt        *time.Time `json:"logoutAt,omitempty"`
 	DurationMinutes int        `json:"durationMinutes"`
 	StillLoggedIn   bool       `json:"stillLoggedIn"`
+
+	// Perbandingan dengan jadwal shift kasir (jika ada).
+	ShiftName         string     `json:"shiftName,omitempty"`
+	ShiftStart        string     `json:"shiftStart,omitempty"` // HH:MM
+	ShiftEnd          string     `json:"shiftEnd,omitempty"`   // HH:MM
+	Is24Hour          bool       `json:"is24Hour,omitempty"`
+	LateMinutes       int        `json:"lateMinutes"`
+	EarlyLeaveMinutes int        `json:"earlyLeaveMinutes"`
+	AttendanceStatus  string     `json:"attendanceStatus,omitempty"`
+	ScheduledStart    *time.Time `json:"scheduledStart,omitempty"`
+	ScheduledEnd      *time.Time `json:"scheduledEnd,omitempty"`
 }
 
 // StaffReportDay laporan satu petugas pada satu tanggal.
@@ -196,4 +207,66 @@ type StaffLoginRow struct {
 	LogoutAt        *time.Time `gorm:"column:logout_at"`
 	DurationMinutes int        `gorm:"column:duration_minutes"`
 	StillLoggedIn   bool       `gorm:"column:still_logged_in"`
+}
+
+// DepositReportSummary ringkasan setoran per jenis (rental/food).
+type DepositReportSummary struct {
+	Rental DepositReportTypeSummary `json:"rental"`
+	Food   DepositReportTypeSummary `json:"food"`
+}
+
+// DepositReportTypeSummary ringkasan satu jenis setoran.
+type DepositReportTypeSummary struct {
+	CashRevenue      float64 `json:"cashRevenue"`
+	CashierDeposits  float64 `json:"cashierDeposits"`
+	AdminDeposits    float64 `json:"adminDeposits"`
+	PendingDeposits  float64 `json:"pendingDeposits"`
+	Outstanding      float64 `json:"outstanding"`
+	CashierConfirmed int     `json:"cashierConfirmed"`
+	AdminConfirmed   int     `json:"adminConfirmed"`
+	PendingCount     int     `json:"pendingCount"`
+}
+
+// DepositReportRow satu baris setoran untuk laporan.
+type DepositReportRow struct {
+	ID              uuid.UUID  `json:"id"              gorm:"column:id"`
+	Code            string     `json:"code"            gorm:"column:code"`
+	Type            string     `json:"type"            gorm:"column:type"`
+	Level           string     `json:"level"           gorm:"column:level"`
+	FromName        string     `json:"fromName"        gorm:"column:from_name"`
+	ToName          string     `json:"toName"          gorm:"column:to_name"`
+	PeriodStart     time.Time  `json:"periodStart"     gorm:"column:period_start"`
+	PeriodEnd       time.Time  `json:"periodEnd"       gorm:"column:period_end"`
+	ObligationDate  *time.Time `json:"obligationDate"  gorm:"column:obligation_date"`
+	Amount          float64    `json:"amount"          gorm:"column:amount"`
+	Status          string     `json:"status"          gorm:"column:status"`
+	Notes           string     `json:"notes"           gorm:"column:notes"`
+	ConfirmedByName string     `json:"confirmedByName" gorm:"column:confirmed_by_name"`
+	ConfirmedAt     *time.Time `json:"confirmedAt"     gorm:"column:confirmed_at"`
+	CreatedAt       time.Time  `json:"createdAt"       gorm:"column:created_at"`
+	SourceCount     int        `json:"sourceCount"     gorm:"column:source_count"`
+	OwnCash         float64    `json:"ownCash"         gorm:"column:own_cash"`
+	CashierCash     float64    `json:"cashierCash"     gorm:"column:cashier_cash"`
+}
+
+// DepositHandoverRow riwayat serah terima piutang pada laporan.
+type DepositHandoverRow struct {
+	ID          uuid.UUID  `json:"id"          gorm:"column:id"`
+	PaymentID   uuid.UUID  `json:"paymentId"   gorm:"column:payment_id"`
+	Amount      float64    `json:"amount"      gorm:"column:amount"`
+	Status      string     `json:"status"      gorm:"column:status"`
+	Notes       string     `json:"notes"       gorm:"column:notes"`
+	FromName    string     `json:"fromName"    gorm:"column:from_name"`
+	ToName      string     `json:"toName"      gorm:"column:to_name"`
+	CreatedAt   time.Time  `json:"createdAt"   gorm:"column:created_at"`
+	CollectedAt *time.Time `json:"collectedAt" gorm:"column:collected_at"`
+}
+
+// DepositReport laporan setoran lengkap.
+type DepositReport struct {
+	Period      ReportPeriod         `json:"period"`
+	Summary     DepositReportSummary `json:"summary"`
+	Deposits    []DepositReportRow   `json:"deposits"`
+	Handovers   []DepositHandoverRow `json:"handovers"`
+	GeneratedAt time.Time            `json:"generatedAt"`
 }

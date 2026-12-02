@@ -27,6 +27,7 @@ const (
 	PermFoodOrder      = "food_order"
 	PermNotif          = "notif"
 	PermReport         = "report"
+	PermDeposit        = "deposit"
 	PermBooking        = "booking"
 	PermRentalHarian   = "rental_harian"
 	PermUserManagement = "user_management"
@@ -51,6 +52,7 @@ var MenuPermissionKeys = []string{
 	PermPromoBonus,
 	PermMenu,
 	PermFoodOrder,
+	PermDeposit,
 	PermNotif,
 	PermReport,
 	PermBooking,
@@ -78,6 +80,7 @@ var WritableMenuKeys = []string{
 	PermMenu,
 	PermFoodOrder,
 	PermNotif,
+	PermDeposit,
 	PermBooking,
 	PermRentalHarian,
 	PermUserManagement,
@@ -94,6 +97,7 @@ var RoleDefaultMenuKeys = []string{
 	PermMember,
 	PermMenu,
 	PermFoodOrder,
+	PermDeposit,
 	PermBooking,
 	PermRentalHarian,
 	PermController,
@@ -109,6 +113,7 @@ var RoleDefaultWriteMenusKasir = []string{
 	PermFoodOrder,
 	PermBooking,
 	PermRentalHarian,
+	PermDeposit,
 }
 
 // RoleDefaultDeleteMenusKasir adalah menu yang boleh dihapus kasir.

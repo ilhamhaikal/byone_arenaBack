@@ -1,9 +1,12 @@
 package handler
 
 import (
+	"errors"
 	"time"
 
+	"byone-arena/internal/deposit"
 	"byone-arena/internal/domain/entity"
+	"byone-arena/internal/receivable"
 	"byone-arena/internal/usecase"
 	"byone-arena/pkg/response"
 	"byone-arena/pkg/validator"
@@ -15,14 +18,16 @@ import (
 
 // AuthHandler menangani HTTP request untuk autentikasi
 type AuthHandler struct {
-	authUC    usecase.AuthUseCase
-	validator *validator.Validator
-	db        *gorm.DB
+	authUC        usecase.AuthUseCase
+	validator     *validator.Validator
+	db            *gorm.DB
+	depositSvc    *deposit.Service
+	receivableSvc *receivable.Service
 }
 
 // NewAuthHandler membuat instance baru AuthHandler
-func NewAuthHandler(authUC usecase.AuthUseCase, v *validator.Validator, db *gorm.DB) *AuthHandler {
-	return &AuthHandler{authUC: authUC, validator: v, db: db}
+func NewAuthHandler(authUC usecase.AuthUseCase, v *validator.Validator, db *gorm.DB, depositSvc *deposit.Service, receivableSvc *receivable.Service) *AuthHandler {
+	return &AuthHandler{authUC: authUC, validator: v, db: db, depositSvc: depositSvc, receivableSvc: receivableSvc}
 }
 
 // Me godoc
@@ -102,6 +107,35 @@ func (h *AuthHandler) Login(c *fiber.Ctx) error {
 // @Success      200  {object}  response.Response
 // @Router       /api/v1/auth/logout [post]
 func (h *AuthHandler) Logout(c *fiber.Ctx) error {
+	if h.depositSvc != nil {
+		if user, err := currentUser(c); err == nil {
+			if err := h.depositSvc.CheckCashierLogout(c.Context(), user); err != nil {
+				var outstanding *deposit.OutstandingError
+				if errors.As(err, &outstanding) {
+					return response.ConflictCodeData(c, "DEPOSIT_REQUIRED", err.Error(), fiber.Map{
+						"rental": outstanding.Rental,
+						"food":   outstanding.Food,
+					})
+				}
+				return response.InternalServerError(c, err.Error())
+			}
+		}
+	}
+	if h.receivableSvc != nil {
+		if user, err := currentUser(c); err == nil {
+			if err := h.receivableSvc.CheckLogout(c.Context(), user); err != nil {
+				var needed *receivable.HandoverRequiredError
+				if errors.As(err, &needed) {
+					return response.ConflictCodeData(c, "RECEIVABLE_HANDOVER_REQUIRED", err.Error(), fiber.Map{
+						"count":       needed.Count,
+						"amount":      needed.Amount,
+						"suggestedTo": needed.SuggestedTo,
+					})
+				}
+				return response.InternalServerError(c, err.Error())
+			}
+		}
+	}
 	jti, _ := c.Locals("jti").(string)
 	if jti != "" {
 		now := time.Now()

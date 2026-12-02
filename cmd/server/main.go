@@ -34,10 +34,12 @@ import (
 	"byone-arena/internal/delivery/http/handler"
 	"byone-arena/internal/delivery/http/router"
 	wsHub "byone-arena/internal/delivery/websocket"
+	"byone-arena/internal/deposit"
 	"byone-arena/internal/discovery"
 	"byone-arena/internal/domain/entity"
 	"byone-arena/internal/janitor"
 	"byone-arena/internal/license"
+	"byone-arena/internal/receivable"
 	pgRepo "byone-arena/internal/repository/postgres"
 	"byone-arena/internal/usecase"
 	"byone-arena/pkg/appdir"
@@ -262,9 +264,13 @@ func runServer(ctx context.Context) error {
 	rentalPackageUC := usecase.NewRentalPackageUseCase(rentalPackageRepo, sessionRepo)
 	userUC := usecase.NewUserUseCase(userRepo)
 
+	// Setoran tunai (rental & food terpisah) dan piutang/serah terima.
+	depositSvc := deposit.NewService(db)
+	receivableSvc := receivable.NewService(db)
+
 	// Inisialisasi handler (delivery layer)
 	handlers := &router.Handlers{
-		Auth:          handler.NewAuthHandler(authUC, validate, db),
+		Auth:          handler.NewAuthHandler(authUC, validate, db, depositSvc, receivableSvc),
 		Console:       handler.NewConsoleHandler(consoleUC, validate, db, licenseSvc),
 		Session:       handler.NewSessionHandler(sessionUC, validate, hub, db, licenseSvc),
 		Customer:      handler.NewCustomerHandler(customerUC, validate, db),
@@ -288,6 +294,8 @@ func runServer(ctx context.Context) error {
 		Audit:         handler.NewAuditHandler(db),
 		Promo:         handler.NewPromoHandler(db, validate),
 		License:       handler.NewLicenseHandler(licenseSvc, validate),
+		Deposit:       handler.NewDepositHandler(depositSvc, db),
+		Receivable:    handler.NewReceivableHandler(receivableSvc, db),
 		LicenseSvc:    licenseSvc,
 		Hub:           hub,
 	}

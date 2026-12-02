@@ -17,6 +17,29 @@ import (
 	"gorm.io/gorm"
 )
 
+// markPaymentReceived mencatat siapa yang benar-benar menerima uang dan
+// menutup serah terima piutang terkait. Dipanggil dalam transaksi konfirmasi.
+func markPaymentReceived(tx *gorm.DB, paymentID uuid.UUID, userID *uuid.UUID) error {
+	if userID == nil {
+		return nil
+	}
+	now := time.Now()
+	if err := tx.Model(&entity.Payment{}).Where("id = ?", paymentID).
+		Updates(map[string]any{
+			"received_by":         *userID,
+			"received_at":         now,
+			"responsible_user_id": nil,
+			"responsible_since":   nil,
+			"updated_at":          now,
+		}).Error; err != nil {
+		return err
+	}
+	return tx.Exec(`
+		UPDATE receivable_handovers
+		SET status = 'collected', collected_at = ?
+		WHERE payment_id = ? AND status = 'handed_over'`, now, paymentID).Error
+}
+
 // paymentConfirmErrorMessage menerjemahkan error SP konfirmasi pembayaran
 // menjadi pesan yang bisa ditampilkan ke kasir.
 func paymentConfirmErrorMessage(err error) string {
@@ -281,7 +304,10 @@ func (h *PaymentHandler) Confirm(c *fiber.Ctx) error {
 		).Scan(&result).Error; err != nil {
 			return err
 		}
-		return finalizePaymentMethod(tx, result.PaymentID, method)
+		if err := finalizePaymentMethod(tx, result.PaymentID, method); err != nil {
+			return err
+		}
+		return markPaymentReceived(tx, result.PaymentID, audit.CurrentUserID(c))
 	})
 	if err != nil {
 		return response.BadRequest(c, paymentConfirmErrorMessage(err))
@@ -380,6 +406,9 @@ func (h *PaymentHandler) ConfirmSessionPending(c *fiber.Ctx) error {
 			if err := finalizePaymentMethod(tx, pid, method); err != nil {
 				return err
 			}
+			if err := markPaymentReceived(tx, pid, audit.CurrentUserID(c)); err != nil {
+				return err
+			}
 		}
 		return nil
 	})
@@ -415,12 +444,23 @@ func (h *PaymentHandler) ConfirmSessionPending(c *fiber.Ctx) error {
 // @Success      200  {object}  response.Response
 // @Router       /api/v1/payments/pending [get]
 func (h *PaymentHandler) GetPendingExtensions(c *fiber.Ctx) error {
+	actor, err := currentUser(c)
+	if err != nil {
+		return response.Unauthorized(c, err.Error())
+	}
 	var list []entity.Payment
-	h.db.WithContext(c.Context()).
+	query := h.db.WithContext(c.Context()).
 		Preload("Session").Preload("Session.Console").
-		Where("payment_status = ?", entity.PaymentStatusPending).
-		Order("created_at DESC").
-		Find(&list)
+		Where("payment_status = ?", entity.PaymentStatusPending)
+	if actor.Role == entity.UserRoleKasir {
+		// Kasir hanya melihat piutang yang menjadi tanggung jawabnya.
+		query = query.
+			Joins("LEFT JOIN sessions AS pending_session ON pending_session.id = payments.session_id").
+			Where("COALESCE(payments.responsible_user_id, payments.created_by, pending_session.created_by) = ?", actor.ID)
+	}
+	if err := query.Order("created_at DESC").Find(&list).Error; err != nil {
+		return response.InternalServerError(c, err.Error())
+	}
 
 	return response.OK(c, "Data pembayaran pending", fiber.Map{
 		"pendingCount": len(list),

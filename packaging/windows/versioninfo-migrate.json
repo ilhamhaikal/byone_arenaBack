@@ -22,14 +22,14 @@
     "Comments": "Setup database & baseline Byone Arena",
     "CompanyName": "Byone Arena",
     "FileDescription": "Byone Arena Database Setup",
-    "FileVersion": "1.1.1.0",
+    "FileVersion": "1.1.2.0",
     "InternalName": "byone-migrate",
     "LegalCopyright": "Copyright (c) 2026 Byone Arena",
     "LegalTrademarks": "",
     "OriginalFilename": "byone-migrate.exe",
     "PrivateBuild": "",
     "ProductName": "Byone Arena",
-    "ProductVersion": "1.1.1",
+    "ProductVersion": "1.1.2",
     "SpecialBuild": ""
   },
   "VarFileInfo": {
