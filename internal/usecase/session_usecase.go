@@ -58,6 +58,9 @@ type StartSessionRequest struct {
 	UsePromoBonus bool `json:"usePromoBonus" example:"false"`
 	// Metode pembayaran: cash (default), qris, atau transfer.
 	PaymentMethod string `json:"paymentMethod" validate:"omitempty,oneof=cash qris transfer" example:"cash"`
+	// PayNow=false membuat tagihan awal menjadi pending/piutang, dibayar saat
+	// sesi berakhir. Default true (bayar di awal).
+	PayNow *bool `json:"payNow,omitempty"`
 	// CreatedBy diisi server dari token, bukan client.
 	CreatedBy *uuid.UUID `json:"-"`
 	// IsPackage menandai sesi hasil pemulihan sesi paket agar tetap paket.
@@ -125,8 +128,12 @@ func (uc *sessionUseCase) StartSession(ctx context.Context, req *StartSessionReq
 		UpdatedAt:             now,
 	}
 
-	// Buat sesi + pembayaran di depan dalam satu transaksi atomik
-	payment, err := uc.sessionRepo.CreateWithPayment(ctx, session, req.CashReceived, req.VoucherCode, req.UseTimeBankMinutes, req.RedeemPointUnits, req.PaymentMethod, req.CreatedBy)
+	// Buat sesi + pembayaran (lunas atau pending) dalam satu transaksi atomik.
+	payNow := true
+	if req.PayNow != nil {
+		payNow = *req.PayNow
+	}
+	payment, err := uc.sessionRepo.CreateWithPayment(ctx, session, req.CashReceived, req.VoucherCode, req.UseTimeBankMinutes, req.RedeemPointUnits, req.PaymentMethod, req.CreatedBy, payNow)
 	if err != nil {
 		return nil, err
 	}

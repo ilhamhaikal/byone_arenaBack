@@ -29,11 +29,13 @@ type Payload struct {
 	Customer  string `json:"customer"`
 	Plan      string `json:"plan"`
 	// MaxUnits = 0 berarti tanpa batas unit (enterprise).
-	MaxUnits  int       `json:"maxUnits"`
-	GraceDays int       `json:"graceDays,omitempty"`
-	Features  []string  `json:"features,omitempty"`
-	IssuedAt  time.Time `json:"issuedAt"`
-	ExpiresAt time.Time `json:"expiresAt"`
+	MaxUnits  int `json:"maxUnits"`
+	GraceDays int `json:"graceDays,omitempty"`
+	// KeyVersion memungkinkan vendor membatalkan token lama setelah rotasi kunci.
+	KeyVersion int       `json:"keyVersion,omitempty"`
+	Features   []string  `json:"features,omitempty"`
+	IssuedAt   time.Time `json:"issuedAt"`
+	ExpiresAt  time.Time `json:"expiresAt"`
 	// InstanceID mengikat lisensi ke satu server (UUID milik server klien).
 	InstanceID string `json:"instanceId"`
 	// HardwareID mengikat lisensi ke fingerprint perangkat. Kosong pada

@@ -20,7 +20,7 @@ const (
 type Booking struct {
 	ID              uuid.UUID     `json:"id"              gorm:"type:uuid;primaryKey;default:uuid_generate_v4()"`
 	ConsoleID       uuid.UUID     `json:"consoleId"       gorm:"type:uuid;not null;index"`
-	CustomerID      uuid.UUID     `json:"customerId"      gorm:"type:uuid;not null;index"`
+	CustomerID      *uuid.UUID    `json:"customerId,omitempty" gorm:"type:uuid;index"` // opsional: booking umum/walk-in
 	BookingDate     string        `json:"bookingDate"     gorm:"type:date;not null;index"`
 	StartHour       int           `json:"startHour"       gorm:"not null"`
 	StartMinute     int           `json:"startMinute"     gorm:"not null;default:0"`

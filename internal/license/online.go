@@ -298,7 +298,8 @@ func remoteStateFor(code string) string {
 		return StateExpired
 	case "activation_inactive", StateInactive:
 		return StateInactive
-	case "unit_limit_exceeded":
+	case "unit_limit_exceeded", "invalid_license", "invalid_units",
+		"instance_mismatch", "hardware_mismatch":
 		return StateInvalid
 	default:
 		return ""

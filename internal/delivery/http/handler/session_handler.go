@@ -244,8 +244,13 @@ func (h *SessionHandler) Start(c *fiber.Ctx) error {
 		}
 	}
 
+	payNow := req.PayNow == nil || *req.PayNow
 	method := normalizePaymentMethod(req.PaymentMethod)
-	if isCashless(method) {
+	if !payNow {
+		// Bayar nanti: tidak ada uang tunai yang diterima di awal.
+		req.CashReceived = 0
+		req.PaymentMethod = "cash"
+	} else if isCashless(method) {
 		// QRIS/transfer: uang diterima = total (tidak ada kembalian).
 		req.CashReceived = paymentMethodSentinel
 	}
@@ -258,7 +263,8 @@ func (h *SessionHandler) Start(c *fiber.Ctx) error {
 		return response.BadRequest(c, err.Error())
 	}
 
-	if result.Payment != nil && isCashless(method) {
+	if result.Payment != nil && isCashless(method) &&
+		result.Payment.PaymentStatus == entity.PaymentStatusPaid {
 		// Metode sudah difinalisasi atomik di repository; koreksi nilai
 		// response agar sesuai dengan baris payment yang tersimpan.
 		result.Payment.PaymentMethod = entity.PaymentMethod(method)
@@ -292,12 +298,17 @@ func (h *SessionHandler) Start(c *fiber.Ctx) error {
 		"consoleId":     result.Session.ConsoleID,
 		"bookedMinutes": result.Session.BookedDurationMinutes,
 		"totalPrice":    result.Session.TotalPrice,
+		"payNow":        payNow,
 	})
 
 	// Broadcast realtime — sesi dimulai + auto-wake TV (lihat broadcaster.go)
 	h.hub.BroadcastSessionStarted(result, req.ConsoleID)
 
-	return response.Created(c, "Sesi rental berhasil dimulai dan pembayaran lunas"+promoMessage, result)
+	msg := "Sesi rental berhasil dimulai dan pembayaran lunas"
+	if result.Payment != nil && result.Payment.PaymentStatus == entity.PaymentStatusPending {
+		msg = "Sesi rental berhasil dimulai — pembayaran pending (piutang kasir)"
+	}
+	return response.Created(c, msg+promoMessage, result)
 }
 
 // End godoc
@@ -439,6 +450,83 @@ func (h *SessionHandler) SaveTime(c *fiber.Ctx) error {
 	h.hub.BroadcastSessionEnded(&session, session.ConsoleID)
 	return response.OK(c, fmt.Sprintf(
 		"Sisa %d menit disimpan.", res.RemainingMinutes), session)
+}
+
+// NotifyRemaining godoc
+// @Summary      Kirim notifikasi sisa waktu sesi ke TV client
+// @Description  Menghitung sisa waktu sesi aktif dan membuat notifikasi TV
+// @Description  "Sisa Waktu" yang ditargetkan ke konsol sesi tersebut. Semua
+// @Description  perhitungan dan insert notifikasi berada di stored procedure.
+// @Tags         Sesi Rental
+// @Produce      json
+// @Security     BearerAuth
+// @Param        id  path  string  true  "Session ID (UUID)"
+// @Success      200 {object} response.Response
+// @Failure      400 {object} response.ErrorResponse
+// @Failure      404 {object} response.ErrorResponse
+// @Router       /api/v1/sessions/{id}/notify-remaining [post]
+func (h *SessionHandler) NotifyRemaining(c *fiber.Ctx) error {
+	id, err := uuid.Parse(c.Params("id"))
+	if err != nil {
+		return response.BadRequest(c, "Format ID tidak valid")
+	}
+
+	type spResult struct {
+		NotificationID   uuid.UUID `gorm:"column:notification_id"`
+		SessionID        uuid.UUID `gorm:"column:session_id"`
+		ConsoleID        uuid.UUID `gorm:"column:console_id"`
+		RemainingMinutes int       `gorm:"column:remaining_minutes"`
+		RemainingSeconds int       `gorm:"column:remaining_seconds"`
+		Message          string    `gorm:"column:message"`
+	}
+	var res spResult
+	err = h.db.WithContext(c.Context()).Raw(
+		"SELECT * FROM "+spname.Ident("NotifySessionRemaining")+"(?::uuid)", id,
+	).Scan(&res).Error
+	if err != nil {
+		msg := err.Error()
+		switch {
+		case strings.Contains(msg, "SESSION_NOT_FOUND"):
+			return response.NotFound(c, "Sesi tidak ditemukan")
+		case strings.Contains(msg, "SESSION_NOT_ACTIVE"):
+			return response.BadRequest(c, "Sesi sudah tidak aktif")
+		case strings.Contains(msg, "SESSION_NO_SCHEDULE"):
+			return response.BadRequest(c,
+				"Sesi tanpa batas waktu tidak memiliki sisa waktu")
+		default:
+			return response.InternalServerError(c,
+				"Gagal mengirim notifikasi sisa waktu")
+		}
+	}
+
+	now := time.Now()
+	notification := &entity.TvNotification{
+		ID:                 res.NotificationID,
+		Title:              "Sisa Waktu",
+		Message:            res.Message,
+		Priority:           entity.NotificationPriorityHigh,
+		TargetAll:          false,
+		TargetConsoleIDs:   entity.JSONBArray{res.ConsoleID.String()},
+		ActiveSessionsOnly: true,
+		IsActive:           true,
+		AutoShow:           true,
+		CreatedAt:          now,
+		UpdatedAt:          now,
+	}
+	h.hub.BroadcastTVNotification(notification)
+
+	audit.Log(h.db, c, "session.notify_remaining", "session", &id, map[string]any{
+		"notificationId":   res.NotificationID,
+		"remainingMinutes": res.RemainingMinutes,
+	})
+	return response.OK(c, "Notifikasi sisa waktu dikirim ke TV", fiber.Map{
+		"notificationId":   res.NotificationID,
+		"sessionId":        res.SessionID,
+		"consoleId":        res.ConsoleID,
+		"remainingMinutes": res.RemainingMinutes,
+		"remainingSeconds": res.RemainingSeconds,
+		"message":          res.Message,
+	})
 }
 
 // Cancel godoc
@@ -748,6 +836,19 @@ func (h *SessionHandler) Extend(c *fiber.Ctx) error {
 		msg = fmt.Sprintf("Waktu Anda ditambah %d menit", mins)
 	}
 
+	// Insert notifikasi untuk client polling LEBIH DULU, sebelum broadcast.
+	// Poll yang dipicu event SESSION_EXTENDED harus sudah bisa menemukan
+	// notifikasi ini (sebelumnya insert dilakukan setelah broadcast sehingga
+	// ada race: poll bisa datang sebelum data notifikasi siap).
+	consoleIDStr := consoleID.String()
+	// Deactivate old "Sesi Diperpanjang" notif untuk console ini sebelum insert baru
+	h.db.WithContext(c.Context()).Exec(
+		"SELECT "+spname.Ident("DeactivateTvNotification")+"(?::text, ?::text)",
+		"Sesi Diperpanjang", consoleIDStr)
+	h.db.WithContext(c.Context()).Exec(
+		"SELECT "+spname.Ident("InsertTvNotification")+"(?::text, ?::text, ?::text, ?::boolean, ?::varchar)",
+		"Sesi Diperpanjang", msg, consoleIDStr, true, "high")
+
 	h.hub.BroadcastSessionExtended(map[string]interface{}{
 		"type":               "session_extended",
 		"sessionId":          result.SessionID,
@@ -757,16 +858,6 @@ func (h *SessionHandler) Extend(c *fiber.Ctx) error {
 		"totalBookedMinutes": result.SessionBookedMinutes,
 		"endScheduledAt":     result.SessionEndScheduled,
 	}, consoleID)
-
-	// Insert notifikasi untuk client polling
-	consoleIDStr := consoleID.String()
-	// Deactivate old "Sesi Diperpanjang" notif untuk console ini sebelum insert baru
-	h.db.WithContext(c.Context()).Exec(
-		"SELECT "+spname.Ident("DeactivateTvNotification")+"(?::text, ?::text)",
-		"Sesi Diperpanjang", consoleIDStr)
-	h.db.WithContext(c.Context()).Exec(
-		"SELECT "+spname.Ident("InsertTvNotification")+"(?::text, ?::text, ?::text, ?::boolean, ?::varchar)",
-		"Sesi Diperpanjang", msg, consoleIDStr, true, "high")
 
 	return response.OK(c, "Waktu sewa berhasil ditambah", fiber.Map{
 		"session": fiber.Map{

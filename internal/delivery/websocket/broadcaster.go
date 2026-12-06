@@ -77,6 +77,13 @@ func (h *Hub) BroadcastTVSleep(consoleID uuid.UUID, ipAddress *string) {
 	}, consoleID))
 }
 
+// BroadcastTVVolume memerintahkan TV client menaikkan/menurunkan volume.
+func (h *Hub) BroadcastTVVolume(consoleID uuid.UUID, action string) {
+	h.Broadcast(eventForConsole(EventTVVolume, map[string]interface{}{
+		"consoleId": consoleID, "action": action,
+	}, consoleID))
+}
+
 // BroadcastTVScreensaver memerintahkan TV untuk menampilkan mode screensaver
 // (dipakai saat sesi berakhir otomatis/waktu habis, atau dipicu manual admin).
 func (h *Hub) BroadcastTVScreensaver(consoleID uuid.UUID) {

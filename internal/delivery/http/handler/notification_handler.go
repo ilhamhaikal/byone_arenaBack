@@ -7,6 +7,7 @@ import (
 	"byone-arena/internal/delivery/websocket"
 	"byone-arena/internal/domain/entity"
 	"byone-arena/internal/usecase"
+	"byone-arena/pkg/audit"
 	"byone-arena/pkg/response"
 	"byone-arena/pkg/validator"
 
@@ -482,6 +483,41 @@ func (h *NotificationHandler) SleepConsole(c *fiber.Ctx) error {
 	})
 
 	return response.OK(c, "Perintah sleep dikirim ke TV", nil)
+}
+
+// VolumeConsole godoc
+// @Summary      Naikkan/turunkan volume TV
+// @Description  Mengirim perintah volume ke TV client yang terhubung (TV_VOLUME).
+// @Tags         Kontrol TV
+// @Accept       json
+// @Produce      json
+// @Security     BearerAuth
+// @Param        id   path  string  true  "Console ID"
+// @Param        body body  object  true  "action: up|down|mute"
+// @Router       /api/v1/consoles/{id}/volume [post]
+func (h *NotificationHandler) VolumeConsole(c *fiber.Ctx) error {
+	id, err := uuid.Parse(c.Params("id"))
+	if err != nil {
+		return response.BadRequest(c, "Format ID tidak valid")
+	}
+	var body struct {
+		Action string `json:"action"`
+	}
+	if err := c.BodyParser(&body); err != nil {
+		return response.BadRequest(c, "Format request tidak valid")
+	}
+	action := strings.ToLower(strings.TrimSpace(body.Action))
+	switch action {
+	case "up", "down", "mute":
+	default:
+		return response.BadRequest(c, "Aksi volume harus up, down, atau mute")
+	}
+	if _, err := h.consoleUC.GetConsoleByID(c.Context(), id); err != nil {
+		return response.NotFound(c, "Konsol tidak ditemukan")
+	}
+	h.hub.BroadcastTVVolume(id, action)
+	audit.Log(h.db, c, "tv.volume", "console", &id, map[string]any{"action": action})
+	return response.OK(c, "Perintah volume dikirim ke TV", fiber.Map{"action": action})
 }
 
 // ScreensaverConsole godoc

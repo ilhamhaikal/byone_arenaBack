@@ -89,16 +89,16 @@ https://license.byonearenabilling.id/downloads/SHA256SUMS.txt
 
 ## Aktivasi lisensi
 
-Belum dilakukan. Langkah admin client:
+Belum dilakukan. Alur client:
 
-1. Login aplikasi admin.
-2. Buka menu Lisensi.
-3. Salin ID Server/ID Perangkat atau buat kode aktivasi online.
-4. Login portal vendor:
+1. Login aplikasi admin sebagai `owner`.
+2. Jika lisensi kosong, aplikasi otomatis membuka layar Lisensi dan membuat
+   request aktivasi ke license server.
+3. Login portal vendor:
    `https://byonearenabilling.id/admin/login`
    `byonearena@gmail.com` / password portal.
-5. Pilih client **Byone Arena**, terbitkan lisensi.
-6. Aktivasi online atau impor `.lic`.
+4. Pilih client **Byone Arena**, setujui/terbitkan lisensi.
+5. Aplikasi polling dan aktif otomatis; jika perlu impor `.lic` manual.
 
 ## Catatan jaringan
 

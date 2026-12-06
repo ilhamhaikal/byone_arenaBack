@@ -32,6 +32,7 @@ const (
 
 	EventTVWake         EventType = "TV_WAKE"
 	EventTVSleep        EventType = "TV_SLEEP"
+	EventTVVolume       EventType = "TV_VOLUME"
 	EventTVScreensaver  EventType = "TV_SCREENSAVER"
 	EventTVNotification EventType = "TV_NOTIFICATION"
 )
@@ -144,8 +145,8 @@ func canReceive(c *client, event *Event) bool {
 func isTVEvent(t EventType) bool {
 	switch t {
 	case EventSessionStarted, EventSessionEnded, EventSessionCancelled,
-		EventSessionExtended, EventTVWake, EventTVSleep, EventTVScreensaver,
-		EventTVNotification:
+		EventSessionExtended, EventTVWake, EventTVSleep, EventTVVolume,
+		EventTVScreensaver, EventTVNotification:
 		return true
 	default:
 		return string(t) == "food_order_preparing"

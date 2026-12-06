@@ -135,7 +135,7 @@ func (r *sessionRepository) Create(ctx context.Context, session *entity.Session)
 // CreateWithPayment menggunakan byoneStartSessionWithPayment:
 // membuat sesi + pembayaran di depan dalam satu transaksi atomik.
 // useTimeBankMinutes & redeemPointUnits opsional (0 = tidak dipakai) — hanya berlaku untuk member.
-func (r *sessionRepository) CreateWithPayment(ctx context.Context, session *entity.Session, cashReceived float64, voucherCode string, useTimeBankMinutes int, redeemPointUnits int, paymentMethod string, createdBy *uuid.UUID) (*entity.Payment, error) {
+func (r *sessionRepository) CreateWithPayment(ctx context.Context, session *entity.Session, cashReceived float64, voucherCode string, useTimeBankMinutes int, redeemPointUnits int, paymentMethod string, createdBy *uuid.UUID, payNow bool) (*entity.Payment, error) {
 	type spResult struct {
 		// sesi
 		SessionID           uuid.UUID  `gorm:"column:session_id"`
@@ -166,7 +166,7 @@ func (r *sessionRepository) CreateWithPayment(ctx context.Context, session *enti
 	var result spResult
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Raw(
-			fmt.Sprintf("SELECT * FROM %s(?, ?, ?, ?, ?, ?, ?, ?)", spname.Ident("StartSessionWithPayment")),
+			fmt.Sprintf("SELECT * FROM %s(?, ?, ?, ?, ?, ?, ?, ?, ?)", spname.Ident("StartSessionWithPayment")),
 			session.ConsoleID,
 			session.CustomerID,
 			session.Notes,
@@ -175,6 +175,7 @@ func (r *sessionRepository) CreateWithPayment(ctx context.Context, session *enti
 			voucherCode,
 			useTimeBankMinutes,
 			redeemPointUnits,
+			payNow,
 		).Scan(&result).Error; err != nil {
 			return parseStoredProcError(err)
 		}
@@ -194,9 +195,18 @@ func (r *sessionRepository) CreateWithPayment(ctx context.Context, session *enti
 				Update("created_by", *createdBy).Error; err != nil {
 				return err
 			}
+			now := time.Now()
+			paymentUpdates := map[string]any{"created_by": *createdBy}
+			if payNow {
+				paymentUpdates["received_by"] = *createdBy
+				paymentUpdates["received_at"] = now
+			} else {
+				paymentUpdates["responsible_user_id"] = *createdBy
+				paymentUpdates["responsible_since"] = now
+			}
 			if err := tx.Model(&entity.Payment{}).
 				Where("id = ?", result.PaymentID).
-				Update("created_by", *createdBy).Error; err != nil {
+				Updates(paymentUpdates).Error; err != nil {
 				return err
 			}
 		}
@@ -230,6 +240,10 @@ func (r *sessionRepository) CreateWithPayment(ctx context.Context, session *enti
 		VoucherID:          result.VoucherID,
 		PaymentMethod:      entity.PaymentMethod(paymentmethod.Normalize(paymentMethod)),
 		PaymentStatus:      entity.PaymentStatusPaid,
+		PaidAt:             result.PaidAt,
+	}
+	if !payNow {
+		payment.PaymentStatus = entity.PaymentStatusPending
 	}
 	return payment, nil
 }
@@ -310,11 +324,12 @@ func (r *sessionRepository) Update(ctx context.Context, session *entity.Session)
 func (r *sessionRepository) UpdateStatus(ctx context.Context, id uuid.UUID, status entity.SessionStatus) error {
 	if status == entity.SessionStatusCancelled {
 		return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-			var consoleID uuid.UUID
+			var consoleIDStr string
 			if err := tx.Table("sessions").Select("console_id").
-				Where("id = ?", id).Scan(&consoleID).Error; err != nil {
+				Where("id = ?", id).Scan(&consoleIDStr).Error; err != nil {
 				return err
 			}
+			consoleID, _ := uuid.Parse(consoleIDStr)
 			if err := tx.Exec(
 				fmt.Sprintf("SELECT %s(?)", spname.Ident("CancelSession")), id,
 			).Error; err != nil {
