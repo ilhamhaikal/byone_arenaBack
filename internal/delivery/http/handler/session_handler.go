@@ -529,6 +529,125 @@ func (h *SessionHandler) NotifyRemaining(c *fiber.Ctx) error {
 	})
 }
 
+// ChangeDuration godoc
+// @Summary      Ubah durasi sesi aktif yang belum dibayar
+// @Description  Mengurangi durasi booking sesi aktif dan menyesuaikan tagihan
+// @Description  pending. Hanya untuk sesi non-paket yang belum dibayar, tanpa
+// @Description  bank waktu/poin/promo/diskon. Semua perhitungan ada di SP.
+// @Tags         Sesi Rental
+// @Accept       json
+// @Produce      json
+// @Security     BearerAuth
+// @Param        id   path  string  true  "Session ID (UUID)"
+// @Param        body body  object  true  "durationMinutes (menit baru)"
+// @Success      200 {object} response.Response
+// @Failure      400 {object} response.ErrorResponse
+// @Router       /api/v1/sessions/{id}/change-duration [post]
+func (h *SessionHandler) ChangeDuration(c *fiber.Ctx) error {
+	id, err := uuid.Parse(c.Params("id"))
+	if err != nil {
+		return response.BadRequest(c, "Format ID tidak valid")
+	}
+	var req struct {
+		DurationMinutes int `json:"durationMinutes" validate:"required,min=1"`
+	}
+	if err := c.BodyParser(&req); err != nil {
+		return response.BadRequest(c, "Format request tidak valid")
+	}
+	if err := h.validator.ValidateStruct(&req); err != nil {
+		return response.BadRequest(c, validator.FormatError(err))
+	}
+
+	type spResult struct {
+		SessionID                uuid.UUID  `gorm:"column:session_id"`
+		BookedDurationMinutes    int        `gorm:"column:booked_duration_minutes"`
+		RequestedDurationMinutes int        `gorm:"column:requested_duration_minutes"`
+		EndScheduledAt           *time.Time `gorm:"column:end_scheduled_at"`
+		TotalPrice               float64    `gorm:"column:total_price"`
+		PendingAmount            float64    `gorm:"column:pending_amount"`
+		OldTotalPrice            float64    `gorm:"column:old_total_price"`
+		OldDurationMinutes       int        `gorm:"column:old_duration_minutes"`
+		Message                  string     `gorm:"column:message"`
+	}
+	var res spResult
+	err = h.db.WithContext(c.Context()).Raw(
+		"SELECT * FROM "+spname.Ident("ChangeSessionDuration")+"(?::uuid, ?::int)",
+		id, req.DurationMinutes,
+	).Scan(&res).Error
+	if err != nil {
+		msg := err.Error()
+		switch {
+		case strings.Contains(msg, "SESSION_NOT_FOUND"):
+			return response.NotFound(c, "Sesi tidak ditemukan")
+		case strings.Contains(msg, "SESSION_NOT_ACTIVE"):
+			return response.BadRequest(c, "Sesi sudah tidak aktif")
+		case strings.Contains(msg, "SESSION_PACKAGE"):
+			return response.BadRequest(c, "Sesi paket tidak bisa diubah durasinya")
+		case strings.Contains(msg, "DURATION_LESS_THAN_ELAPSED"):
+			return response.BadRequest(c,
+				"Durasi baru tidak boleh kurang dari waktu yang sudah berjalan")
+		case strings.Contains(msg, "DURATION_NOT_REDUCED"):
+			return response.BadRequest(c,
+				"Gunakan tombol Tambah untuk menambah durasi")
+		case strings.Contains(msg, "SESSION_ALREADY_PAID"):
+			return response.BadRequest(c,
+				"Sesi sudah dibayar. Pengurangan durasi memerlukan refund; hubungi admin.")
+		case strings.Contains(msg, "NO_PENDING_PAYMENT"):
+			return response.BadRequest(c, "Sesi ini tidak memiliki tagihan pending")
+		case strings.Contains(msg, "DURATION_CHANGE_NOT_SUPPORTED"):
+			return response.BadRequest(c,
+				"Sesi ini tidak mendukung ubah durasi (paket/bonus/diskon)")
+		case strings.Contains(msg, "DURATION_INVALID"):
+			return response.BadRequest(c, "Durasi tidak valid")
+		default:
+			return response.InternalServerError(c, "Gagal mengubah durasi sesi")
+		}
+	}
+
+	var session entity.Session
+	if err := h.db.WithContext(c.Context()).
+		Preload("Console").First(&session, "id = ?", id).Error; err != nil {
+		return response.InternalServerError(c, "Durasi diubah tetapi gagal membaca sesi")
+	}
+
+	consoleIDStr := session.ConsoleID.String()
+	h.db.WithContext(c.Context()).Exec(
+		"SELECT "+spname.Ident("DeactivateTvNotification")+"(?::text, ?::text)",
+		"Durasi Diubah", consoleIDStr)
+	h.db.WithContext(c.Context()).Exec(
+		"SELECT "+spname.Ident("InsertTvNotification")+"(?::text, ?::text, ?::text, ?::boolean, ?::varchar)",
+		"Durasi Diubah", res.Message, consoleIDStr, true, "high")
+
+	h.hub.BroadcastSessionExtended(map[string]interface{}{
+		"type":               "session_extended",
+		"sessionId":          session.ID,
+		"consoleId":          session.ConsoleID,
+		"message":            res.Message,
+		"totalBookedMinutes": res.BookedDurationMinutes,
+		"endScheduledAt":     res.EndScheduledAt,
+		"durationChanged":    true,
+	}, session.ConsoleID)
+
+	audit.Log(h.db, c, "session.change_duration", "session", &id, map[string]any{
+		"oldDurationMinutes": res.OldDurationMinutes,
+		"requestedMinutes":   res.RequestedDurationMinutes,
+		"effectiveMinutes":   res.BookedDurationMinutes,
+		"oldTotalPrice":      res.OldTotalPrice,
+		"newTotalPrice":      res.TotalPrice,
+		"pendingAmount":      res.PendingAmount,
+	})
+	return response.OK(c, res.Message, fiber.Map{
+		"session":               session,
+		"oldDurationMinutes":    res.OldDurationMinutes,
+		"newDurationMinutes":    res.RequestedDurationMinutes,
+		"bookedDurationMinutes": res.BookedDurationMinutes,
+		"oldTotalPrice":         res.OldTotalPrice,
+		"totalPrice":            res.TotalPrice,
+		"pendingAmount":         res.PendingAmount,
+		"message":               res.Message,
+	})
+}
+
 // Cancel godoc
 // @Summary      Batalkan sesi rental
 // @Description  Membatalkan sesi rental aktif tanpa tagihan. Konsol dikembalikan ke status available. Event realtime dikirim.
