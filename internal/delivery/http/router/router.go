@@ -381,6 +381,8 @@ func Setup(app *fiber.App, h *Handlers, cfg *config.Config, db *gorm.DB) {
 	sessions.Get("/", h.Session.GetAll)
 	sessions.Get("/active", h.Session.GetActive)
 	sessions.Get("/:id", h.Session.GetByID)
+	sessions.Get("/:id/move-targets", h.Session.MoveTargets)                      // konsol kosong yang boleh jadi tujuan pindah
+	sessions.Post("/:id/move", middleware.RequireWrite("rental"), h.Session.Move) // pindah sesi aktif ke konsol lain
 	sessions.Post("/start", middleware.RequireWrite("rental"), h.Session.Start)
 	sessions.Patch("/:id/end", middleware.RequireWrite("rental"), h.Session.End)
 	sessions.Patch("/:id/cancel", middleware.RequireWrite("rental"), h.Session.Cancel)

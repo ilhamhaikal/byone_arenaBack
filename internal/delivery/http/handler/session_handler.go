@@ -968,6 +968,152 @@ func (h *SessionHandler) AddStick(c *fiber.Ctx) error {
 	})
 }
 
+// MoveTargets godoc
+// @Summary      Daftar konsol tujuan untuk memindahkan sesi aktif
+// @Description  Mengembalikan konsol kosong yang boleh menjadi tujuan. Sesi non-paket hanya mendapat konsol dengan tarif & tier sama; sesi paket boleh ke konsol kosong mana pun.
+// @Tags         Sesi Rental
+// @Produce      json
+// @Security     BearerAuth
+// @Param        id path string true "Session ID"
+// @Success      200 {object} response.Response
+// @Router       /api/v1/sessions/{id}/move-targets [get]
+func (h *SessionHandler) MoveTargets(c *fiber.Ctx) error {
+	id, err := uuid.Parse(c.Params("id"))
+	if err != nil {
+		return response.BadRequest(c, "Format ID tidak valid")
+	}
+
+	var consoles []entity.Console
+	if err := h.db.WithContext(c.Context()).Raw(
+		"SELECT * FROM "+spname.Ident("SessionMoveTargets")+"(?::uuid)", id,
+	).Scan(&consoles).Error; err != nil {
+		msg := err.Error()
+		switch {
+		case strings.Contains(msg, "SESSION_NOT_FOUND"):
+			return response.NotFound(c, "Sesi tidak ditemukan")
+		case strings.Contains(msg, "SESSION_NOT_ACTIVE"):
+			return response.BadRequest(c, "Sesi sudah tidak aktif")
+		case strings.Contains(msg, "CONSOLE_NOT_FOUND"):
+			return response.InternalServerError(c, "Konsol sesi tidak ditemukan")
+		default:
+			return response.InternalServerError(c, "Gagal mengambil konsol tujuan")
+		}
+	}
+	return response.OK(c, "Konsol tujuan berhasil diambil", consoles)
+}
+
+// Move godoc
+// @Summary      Pindahkan sesi aktif ke konsol kosong
+// @Description  Memindahkan sesi yang sedang aktif ke konsol lain tanpa mengubah waktu, pelanggan, poin, atau pembayaran. Sesi non-paket hanya boleh ke konsol dengan tarif sama; sesi paket boleh ke konsol kosong mana pun.
+// @Tags         Sesi Rental
+// @Accept       json
+// @Produce      json
+// @Security     BearerAuth
+// @Param        id   path string true "Session ID"
+// @Param        body body object true "{targetConsoleId}"
+// @Success      200 {object} response.Response
+// @Router       /api/v1/sessions/{id}/move [post]
+func (h *SessionHandler) Move(c *fiber.Ctx) error {
+	id, err := uuid.Parse(c.Params("id"))
+	if err != nil {
+		return response.BadRequest(c, "Format ID tidak valid")
+	}
+	var req struct {
+		TargetConsoleID string `json:"targetConsoleId" validate:"required"`
+	}
+	if err := c.BodyParser(&req); err != nil {
+		return response.BadRequest(c, "Format request tidak valid")
+	}
+	if err := h.validator.ValidateStruct(&req); err != nil {
+		return response.BadRequest(c, validator.FormatError(err))
+	}
+	targetID, err := uuid.Parse(req.TargetConsoleID)
+	if err != nil {
+		return response.BadRequest(c, "Format konsol tujuan tidak valid")
+	}
+
+	type spResult struct {
+		SessionID       uuid.UUID `gorm:"column:session_id"`
+		SourceConsoleID uuid.UUID `gorm:"column:source_console_id"`
+		TargetConsoleID uuid.UUID `gorm:"column:target_console_id"`
+		Message         string    `gorm:"column:message"`
+	}
+	var result spResult
+	if err := h.db.WithContext(c.Context()).Raw(
+		fmt.Sprintf("SELECT * FROM %s(?::uuid, ?::uuid)",
+			spname.Ident("MoveSession")),
+		id, targetID,
+	).Scan(&result).Error; err != nil {
+		msg := err.Error()
+		switch {
+		case strings.Contains(msg, "SESSION_NOT_FOUND"):
+			return response.NotFound(c, "Sesi tidak ditemukan")
+		case strings.Contains(msg, "SESSION_NOT_ACTIVE"):
+			return response.BadRequest(c, "Sesi sudah tidak aktif")
+		case strings.Contains(msg, "TARGET_NOT_FOUND"):
+			return response.NotFound(c, "Konsol tujuan tidak ditemukan")
+		case strings.Contains(msg, "TARGET_SAME"):
+			return response.BadRequest(c, "Konsol tujuan sama dengan konsol sesi")
+		case strings.Contains(msg, "TARGET_NOT_AVAILABLE"):
+			return response.BadRequest(c, "Konsol tujuan tidak tersedia")
+		case strings.Contains(msg, "TARGET_HAS_ACTIVE_SESSION"):
+			return response.BadRequest(c, "Konsol tujuan sedang dipakai sesi lain")
+		case strings.Contains(msg, "TARGET_HAS_SAVED_TIME"):
+			return response.BadRequest(c,
+				"Konsol tujuan masih menyimpan waktu. Pilih konsol lain.")
+		case strings.Contains(msg, "PRICE_MISMATCH"):
+			return response.BadRequest(c,
+				"Konsol tujuan harus memiliki harga/tier yang sama")
+		default:
+			return response.InternalServerError(c, "Gagal memindahkan sesi")
+		}
+	}
+
+	var session entity.Session
+	if err := h.db.WithContext(c.Context()).
+		Preload("Console").Preload("Customer").
+		First(&session, "id = ?", id).Error; err != nil {
+		return response.InternalServerError(c,
+			"Sesi dipindahkan tetapi gagal membaca sesi")
+	}
+
+	// TV asal kembali idle; TV tujuan menyala dan menampilkan sesi.
+	h.hub.BroadcastSessionEnded(map[string]interface{}{
+		"type":      "session_moved",
+		"sessionId": id,
+		"consoleId": result.SourceConsoleID,
+		"movedTo":   result.TargetConsoleID,
+		"message":   result.Message,
+	}, result.SourceConsoleID)
+	h.hub.BroadcastSessionStarted(map[string]interface{}{
+		"type":      "session_moved",
+		"sessionId": id,
+		"consoleId": result.TargetConsoleID,
+		"movedFrom": result.SourceConsoleID,
+		"message":   result.Message,
+	}, result.TargetConsoleID)
+
+	targetConsoleIDStr := result.TargetConsoleID.String()
+	h.db.WithContext(c.Context()).Exec(
+		"SELECT "+spname.Ident("DeactivateTvNotification")+"(?::text, ?::text)",
+		"Sesi Dipindahkan", targetConsoleIDStr)
+	h.db.WithContext(c.Context()).Exec(
+		"SELECT "+spname.Ident("InsertTvNotification")+"(?::text, ?::text, ?::text, ?::boolean, ?::varchar)",
+		"Sesi Dipindahkan", "Sesi dipindahkan ke konsol ini", targetConsoleIDStr, true, "high")
+
+	audit.Log(h.db, c, "session.move", "session", &id, map[string]any{
+		"sourceConsoleId": result.SourceConsoleID,
+		"targetConsoleId": result.TargetConsoleID,
+	})
+
+	return response.OK(c, result.Message, fiber.Map{
+		"session":         session,
+		"sourceConsoleId": result.SourceConsoleID,
+		"targetConsoleId": result.TargetConsoleID,
+		"message":         result.Message,
+	})
+}
+
 // Extend godoc
 // @Summary      Tambah waktu sewa (extend session)
 // @Description  Menambah durasi sewa untuk sesi yang sedang aktif.\n//\n**payNow:**\n- `true` — langsung bayar (cashReceived wajib > 0, status PAID)\n- `false` — tunda bayar (cashReceived opsional, status PENDING)\n//\nMinimal tambahan 1 menit. Voucher opsional.
