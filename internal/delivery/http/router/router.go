@@ -383,6 +383,7 @@ func Setup(app *fiber.App, h *Handlers, cfg *config.Config, db *gorm.DB) {
 	sessions.Post("/:id/save-time", middleware.RequireWrite("rental"), h.Session.SaveTime)               // simpan sisa waktu non-member (24 jam)
 	sessions.Post("/:id/notify-remaining", middleware.RequireWrite("rental"), h.Session.NotifyRemaining) // kirim notifikasi sisa waktu ke TV
 	sessions.Post("/:id/change-duration", middleware.RequireWrite("rental"), h.Session.ChangeDuration)   // ubah durasi/tagihan sesi belum dibayar
+	sessions.Post("/:id/sticks", middleware.RequireWrite("rental"), h.Session.AddStick)                  // tambah stik/controller pada sesi aktif
 	sessions.Post("/:id/extend", middleware.RequireWrite("rental"), h.Session.Extend)                    // tambah waktu sewa
 	sessions.Post("/:id/recover", middleware.AdminOnly(), h.Session.Recover)                             // pulihkan sesi terputus (listrik/offline)
 	sessions.Post("/:id/promo-bonus", middleware.RequireWrite("rental"), h.Promo.ApplyToSession)         // pakai bonus waktu promo

@@ -59,11 +59,15 @@ type Session struct {
 	PromoApplyCount   int `json:"promoApplyCount"   gorm:"not null;default:0"`
 	// IsPackage menandai sesi dari paket rental (mis. begadang 21:00-06:00).
 	// Sesi paket tidak boleh di-extend; waktunya mengikuti jadwal paket.
-	IsPackage      bool       `json:"isPackage"         gorm:"not null;default:false;index"`
-	PromoRuleID    *uuid.UUID `json:"promoRuleId,omitempty" gorm:"type:uuid"`
-	PromoAppliedAt *time.Time `json:"promoAppliedAt,omitempty"`
-	CreatedAt      time.Time  `json:"createdAt"              gorm:"autoCreateTime"`
-	UpdatedAt      time.Time  `json:"updatedAt"              gorm:"autoUpdateTime"`
+	IsPackage bool `json:"isPackage"         gorm:"not null;default:false;index"`
+	// Stik tambahan yang sudah dibayar pada sesi ini. Biaya stik bersifat
+	// flat sekali tambah dan tidak ikut dihitung ulang saat extend.
+	ExtraStickCount  int        `json:"extraStickCount"  gorm:"not null;default:0"`
+	ExtraStickAmount float64    `json:"extraStickAmount" gorm:"not null;default:0;type:numeric(10,2)"`
+	PromoRuleID      *uuid.UUID `json:"promoRuleId,omitempty" gorm:"type:uuid"`
+	PromoAppliedAt   *time.Time `json:"promoAppliedAt,omitempty"`
+	CreatedAt        time.Time  `json:"createdAt"              gorm:"autoCreateTime"`
+	UpdatedAt        time.Time  `json:"updatedAt"              gorm:"autoUpdateTime"`
 
 	// Relasi (join data)
 	Console  *Console  `json:"console,omitempty"  gorm:"foreignKey:ConsoleID"`

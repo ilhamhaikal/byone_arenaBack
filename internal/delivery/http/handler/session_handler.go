@@ -837,6 +837,134 @@ func (h *SessionHandler) Recover(c *fiber.Ctx) error {
 	return response.Created(c, "Sesi berhasil dipulihkan dengan voucher GRATIS", result)
 }
 
+// AddStick godoc
+// @Summary      Tambah stik/controller pada sesi aktif
+// @Description  Menambah stik ekstra (di atas stik bawaan konsol) dan langsung mencatat pembayaran tunai. Biaya bersifat flat sekali tambah; perpanjangan waktu tidak menagih stik lagi.
+// @Tags         Sesi Rental
+// @Accept       json
+// @Produce      json
+// @Security     BearerAuth
+// @Param        id   path      string  true  "Session ID"
+// @Param        body body      object  true  "{quantity, cashReceived, notes}"
+// @Success      200  {object}  response.Response
+// @Failure      400  {object}  response.ErrorResponse
+// @Router       /api/v1/sessions/{id}/sticks [post]
+func (h *SessionHandler) AddStick(c *fiber.Ctx) error {
+	id, err := uuid.Parse(c.Params("id"))
+	if err != nil {
+		return response.BadRequest(c, "Format ID tidak valid")
+	}
+
+	var req struct {
+		Quantity     int     `json:"quantity"     validate:"omitempty,min=1,max=10"`
+		CashReceived float64 `json:"cashReceived" validate:"required,gt=0"`
+		Notes        string  `json:"notes"`
+	}
+	if err := c.BodyParser(&req); err != nil {
+		return response.BadRequest(c, "Format request tidak valid")
+	}
+	if err := h.validator.ValidateStruct(&req); err != nil {
+		return response.BadRequest(c, validator.FormatError(err))
+	}
+	if req.Quantity == 0 {
+		req.Quantity = 1
+	}
+
+	type spResult struct {
+		SessionID           uuid.UUID `gorm:"column:session_id"`
+		ConsoleID           uuid.UUID `gorm:"column:console_id"`
+		IncludedSticks      int       `gorm:"column:included_sticks"`
+		ExtraStickCount     int       `gorm:"column:extra_stick_count"`
+		TotalStickCount     int       `gorm:"column:total_stick_count"`
+		ExtraStickPrice     float64   `gorm:"column:extra_stick_price"`
+		ExtraStickAmount    float64   `gorm:"column:extra_stick_amount"`
+		PaymentID           uuid.UUID `gorm:"column:payment_id"`
+		PaymentAmount       float64   `gorm:"column:payment_amount"`
+		PaymentCashReceived float64   `gorm:"column:payment_cash_received"`
+		PaymentChange       float64   `gorm:"column:payment_change"`
+		PaymentPaidAt       time.Time `gorm:"column:payment_paid_at"`
+		Message             string    `gorm:"column:message"`
+	}
+	var result spResult
+
+	err = h.db.WithContext(c.Context()).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Raw(
+			fmt.Sprintf("SELECT * FROM %s(?::uuid, ?::int, ?::numeric, ?::text)",
+				spname.Ident("AddSessionStick")),
+			id, req.Quantity, req.CashReceived, req.Notes,
+		).Scan(&result).Error; err != nil {
+			return err
+		}
+		// Atribusi kas: uang stik diterima langsung oleh petugas yang mencatat.
+		if uid, ok := c.Locals("userID").(uuid.UUID); ok {
+			now := time.Now()
+			return tx.Model(&entity.Payment{}).
+				Where("id = ?", result.PaymentID).
+				Updates(map[string]any{
+					"created_by":  uid,
+					"received_by": uid,
+					"received_at": now,
+				}).Error
+		}
+		return nil
+	})
+	if err != nil {
+		msg := err.Error()
+		switch {
+		case strings.Contains(msg, "SESSION_NOT_FOUND"):
+			return response.NotFound(c, "Sesi tidak ditemukan")
+		case strings.Contains(msg, "SESSION_NOT_ACTIVE"):
+			return response.BadRequest(c, "Sesi sudah tidak aktif")
+		case strings.Contains(msg, "STICK_PRICE_NOT_SET"):
+			return response.BadRequest(c,
+				"Harga tambah stik belum diatur. Atur di menu Konsol.")
+		case strings.Contains(msg, "INSUFFICIENT_CASH"):
+			return response.BadRequest(c,
+				"Uang diterima kurang dari biaya tambah stik")
+		case strings.Contains(msg, "INVALID_QUANTITY"):
+			return response.BadRequest(c, "Jumlah stik tidak valid")
+		case strings.Contains(msg, "QUANTITY_TOO_LARGE"):
+			return response.BadRequest(c, "Maksimal 10 stik per transaksi")
+		default:
+			return response.InternalServerError(c, "Gagal menambah stik")
+		}
+	}
+
+	var session entity.Session
+	if err := h.db.WithContext(c.Context()).
+		Preload("Console").Preload("Customer").
+		First(&session, "id = ?", id).Error; err != nil {
+		return response.InternalServerError(c,
+			"Stik ditambahkan tetapi gagal membaca sesi")
+	}
+
+	audit.Log(h.db, c, "session.add_stick", "session", &id, map[string]any{
+		"quantity":        req.Quantity,
+		"paymentId":       result.PaymentID,
+		"paymentAmount":   result.PaymentAmount,
+		"extraStickCount": result.ExtraStickCount,
+		"totalStickCount": result.TotalStickCount,
+	})
+
+	return response.OK(c, result.Message, fiber.Map{
+		"session":          session,
+		"includedSticks":   result.IncludedSticks,
+		"extraStickCount":  result.ExtraStickCount,
+		"totalStickCount":  result.TotalStickCount,
+		"extraStickPrice":  result.ExtraStickPrice,
+		"extraStickAmount": result.ExtraStickAmount,
+		"payment": fiber.Map{
+			"id":           result.PaymentID,
+			"amount":       result.PaymentAmount,
+			"totalPayment": result.PaymentAmount,
+			"cashReceived": result.PaymentCashReceived,
+			"changeAmount": result.PaymentChange,
+			"status":       "paid",
+			"paidAt":       result.PaymentPaidAt,
+		},
+	})
+}
+
 // Extend godoc
 // @Summary      Tambah waktu sewa (extend session)
 // @Description  Menambah durasi sewa untuk sesi yang sedang aktif.\n//\n**payNow:**\n- `true` — langsung bayar (cashReceived wajib > 0, status PAID)\n- `false` — tunda bayar (cashReceived opsional, status PENDING)\n//\nMinimal tambahan 1 menit. Voucher opsional.

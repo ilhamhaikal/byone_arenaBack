@@ -39,6 +39,9 @@ type Payment struct {
 	AutoDiscountAmount float64       `json:"autoDiscountAmount" gorm:"not null;default:0;type:numeric(10,2)"`  // diskon otomatis (happy hour, member, dll)
 	TotalPayment       float64       `json:"totalPayment"       gorm:"not null;default:0;type:numeric(10,2)"`  // jumlah final dibayar = amount - discount - auto_discount
 	Notes              string        `json:"notes,omitempty"    gorm:"type:text"`
+	// PaymentKind membedakan payment sewa/perpanjangan dengan add-on stik.
+	// Payment stik tidak menghalangi pembayaran sewa yang masih pending.
+	PaymentKind string `json:"paymentKind" gorm:"not null;default:'rental';size:20"`
 	// CreatedBy = petugas yang membuat/mencatat pembayaran.
 	CreatedBy *uuid.UUID `json:"createdBy,omitempty" gorm:"type:uuid;index"`
 	// ReceivedBy = petugas yang benar-benar menerima uang saat pembayaran
