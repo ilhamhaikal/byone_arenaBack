@@ -30,6 +30,7 @@ func (r *sessionRepository) FindAll(ctx context.Context) ([]*entity.Session, err
 	result := r.db.WithContext(ctx).
 		Preload("Console").
 		Preload("Customer").
+		Select("sessions.*, COALESCE((SELECT SUM(p.total_payment) FROM payments p WHERE p.session_id = sessions.id AND p.payment_status = 'paid'), 0) AS paid_amount").
 		Order("created_at DESC").
 		Find(&sessions)
 	return sessions, result.Error

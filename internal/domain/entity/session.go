@@ -72,6 +72,9 @@ type Session struct {
 	// Transient (bukan kolom DB): jumlah menit yang baru disimpan ke bank waktu
 	// saat sesi diakhiri. Dipakai UI untuk menampilkan info ke kasir/member.
 	TimeBankEarnedMinutes int `json:"timeBankEarnedMinutes,omitempty" gorm:"-"`
+	// PaidAmount adalah total pembayaran 'paid' untuk sesi ini (termasuk
+	// extend). Read-only, dihitung di query daftar sesi untuk riwayat.
+	PaidAmount float64 `json:"paidAmount" gorm:"column:paid_amount;->"`
 }
 
 func (Session) TableName() string { return "sessions" }
