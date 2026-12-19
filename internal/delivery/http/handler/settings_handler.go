@@ -141,6 +141,66 @@ func (h *SettingsHandler) UpdateDailyPrice(c *fiber.Ctx) error {
 	return response.OK(c, "Harga sewa harian diupdate", fiber.Map{"dailyPrice": stored})
 }
 
+// GetStickPrice godoc
+// @Summary      Ambil harga tambah stik (global)
+// @Description  Mengembalikan harga flat per stik tambahan yang berlaku untuk semua konsol.
+// @Tags         Pengaturan
+// @Produce      json
+// @Security     BearerAuth
+// @Success      200  {object}  response.Response
+// @Router       /api/v1/settings/stick-price [get]
+func (h *SettingsHandler) GetStickPrice(c *fiber.Ctx) error {
+	value, err := h.appSettingValue(c, "extra_stick_price")
+	if err != nil {
+		return response.InternalServerError(c, "Gagal membaca harga stik")
+	}
+	if value == "" {
+		value = "1000"
+	}
+	return response.OK(c, "Harga tambah stik", fiber.Map{
+		"stickPrice": value,
+	})
+}
+
+// UpdateStickPrice godoc
+// @Summary      Update harga tambah stik (global)
+// @Description  Admin mengatur harga flat per stik tambahan. Berlaku untuk semua konsol.
+// @Tags         Pengaturan
+// @Accept       json
+// @Produce      json
+// @Security     BearerAuth
+// @Param        body  body  object  true  "{\"stickPrice\": 1000}"
+// @Success      200  {object}  response.Response
+// @Router       /api/v1/settings/stick-price [put]
+func (h *SettingsHandler) UpdateStickPrice(c *fiber.Ctx) error {
+	var req struct {
+		StickPrice float64 `json:"stickPrice" validate:"required,gt=0"`
+	}
+	if err := c.BodyParser(&req); err != nil {
+		return response.BadRequest(c, "Format request tidak valid")
+	}
+	if err := h.validator.ValidateStruct(&req); err != nil {
+		return response.BadRequest(c, validator.FormatError(err))
+	}
+	price := fmt.Sprintf("%.0f", req.StickPrice)
+	if err := h.setAppSetting(c, "extra_stick_price", price); err != nil {
+		return response.InternalServerError(c, "Gagal menyimpan harga stik")
+	}
+	stored, err := h.appSettingValue(c, "extra_stick_price")
+	if err != nil {
+		return response.InternalServerError(c, "Harga tersimpan tetapi gagal dibaca ulang")
+	}
+	if stored == "" {
+		stored = price
+	}
+	audit.Log(h.db, c, "settings.stick_price", "setting", nil, map[string]any{
+		"stickPrice": stored,
+	})
+	return response.OK(c, "Harga tambah stik diupdate", fiber.Map{
+		"stickPrice": stored,
+	})
+}
+
 // appSettingValue membaca satu nilai dari tabel app_settings lewat SP.
 func (h *SettingsHandler) appSettingValue(c *fiber.Ctx, key string) (string, error) {
 	var row struct {

@@ -56,9 +56,6 @@ type Console struct {
 	DailyPrice   float64 `json:"dailyPrice"             gorm:"not null;default:0;type:numeric(10,2)"`
 	// IncludedSticks = jumlah stik/controller yang sudah termasuk dalam sewa.
 	IncludedSticks int `json:"includedSticks" gorm:"not null;default:2"`
-	// ExtraStickPrice = biaya flat sekali tambah untuk setiap stik tambahan.
-	// 0 berarti fitur tambah stik dinonaktifkan untuk konsol ini.
-	ExtraStickPrice float64 `json:"extraStickPrice" gorm:"not null;default:0;type:numeric(10,2)"`
 	// PricingTiers — tarif bertingkat (JSONB). Kosong/null = pakai pricePerHour flat.
 	// Format: [{"startMinute":0,"endMinute":60,"price":9000},{"startMinute":60,"endMinute":null,"price":8000}]
 	// startMinute: menit mulai tier (inklusif). endMinute: menit akhir (eksklusif), null=unlimited.

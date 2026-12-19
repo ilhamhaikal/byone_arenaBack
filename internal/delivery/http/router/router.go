@@ -295,6 +295,10 @@ func Setup(app *fiber.App, h *Handlers, cfg *config.Config, db *gorm.DB) {
 		middleware.RequirePermission("member_price"), h.Settings.UpdateMembershipPrice)
 	protected.Put("/settings/daily-price",
 		middleware.RequirePermission("daily_price"), h.Settings.UpdateDailyPrice)
+	protected.Get("/settings/stick-price",
+		middleware.RequirePermission("console"), h.Settings.GetStickPrice)
+	protected.Put("/settings/stick-price",
+		middleware.RequirePermission("console.price"), h.Settings.UpdateStickPrice)
 
 	// Console routes — lihat butuh menu Konsol, ubah butuh console.write.
 	consoles := protected.Group("/consoles", middleware.RequirePermission("console"))

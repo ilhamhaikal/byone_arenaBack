@@ -72,8 +72,6 @@ type CreateConsoleRequest struct {
 	DailyPrice   float64 `json:"dailyPrice"   validate:"omitempty,gte=0"                            example:"50000"`
 	// IncludedSticks = stik bawaan (default 2 bila dikosongkan).
 	IncludedSticks int `json:"includedSticks" validate:"omitempty,gte=0" example:"2"`
-	// ExtraStickPrice = biaya flat per stik tambahan. 0 = fitur nonaktif.
-	ExtraStickPrice float64 `json:"extraStickPrice" validate:"omitempty,gte=0" example:"5000"`
 	// PricingTiers — tarif bertingkat opsional. Kosong = pakai pricePerHour flat.
 	// Contoh: jam pertama 9000/jam, jam berikutnya 8000/jam
 	PricingTiers entity.PricingTierList `json:"pricingTiers"  example:"[{\"startMinute\":0,\"endMinute\":60,\"price\":9000},{\"startMinute\":60,\"endMinute\":null,\"price\":8000}]"`
@@ -82,19 +80,18 @@ type CreateConsoleRequest struct {
 
 // UpdateConsoleRequest payload untuk memperbarui data konsol
 type UpdateConsoleRequest struct {
-	Name            string                  `json:"name"         validate:"omitempty,min=2,max=100"                       example:"TV 01"`
-	ConsoleType     entity.ConsoleType      `json:"consoleType"  validate:"omitempty,min=2,max=50"                       example:"Switch"`
-	IPAddress       *string                 `json:"ipAddress"    validate:"omitempty,max=50"                           example:"192.168.1.101"`
-	ADBPort         *int                    `json:"adbPort"`
-	MACAddress      *string                 `json:"macAddress"   validate:"omitempty,max=20"`
-	Status          entity.ConsoleStatus    `json:"status"       validate:"omitempty,oneof=available in_use maintenance" example:"available"`
-	ScreenStatus    *entity.ScreenStatus    `json:"screenStatus" validate:"omitempty,oneof=on off screensaver"`
-	PricePerHour    float64                 `json:"pricePerHour" validate:"omitempty,gt=0"                              example:"9000"`
-	DailyPrice      *float64                `json:"dailyPrice"                                                         example:"50000"`
-	IncludedSticks  *int                    `json:"includedSticks"  validate:"omitempty,gte=0" example:"2"`
-	ExtraStickPrice *float64                `json:"extraStickPrice" validate:"omitempty,gte=0" example:"5000"`
-	PricingTiers    *entity.PricingTierList `json:"pricingTiers"  example:"[{\"startMinute\":0,\"endMinute\":60,\"price\":9000},{\"startMinute\":60,\"endMinute\":null,\"price\":8000}]"`
-	Description     string                  `json:"description"`
+	Name           string                  `json:"name"         validate:"omitempty,min=2,max=100"                       example:"TV 01"`
+	ConsoleType    entity.ConsoleType      `json:"consoleType"  validate:"omitempty,min=2,max=50"                       example:"Switch"`
+	IPAddress      *string                 `json:"ipAddress"    validate:"omitempty,max=50"                           example:"192.168.1.101"`
+	ADBPort        *int                    `json:"adbPort"`
+	MACAddress     *string                 `json:"macAddress"   validate:"omitempty,max=20"`
+	Status         entity.ConsoleStatus    `json:"status"       validate:"omitempty,oneof=available in_use maintenance" example:"available"`
+	ScreenStatus   *entity.ScreenStatus    `json:"screenStatus" validate:"omitempty,oneof=on off screensaver"`
+	PricePerHour   float64                 `json:"pricePerHour" validate:"omitempty,gt=0"                              example:"9000"`
+	DailyPrice     *float64                `json:"dailyPrice"                                                         example:"50000"`
+	IncludedSticks *int                    `json:"includedSticks"  validate:"omitempty,gte=0" example:"2"`
+	PricingTiers   *entity.PricingTierList `json:"pricingTiers"  example:"[{\"startMinute\":0,\"endMinute\":60,\"price\":9000},{\"startMinute\":60,\"endMinute\":null,\"price\":8000}]"`
+	Description    string                  `json:"description"`
 }
 
 func (uc *consoleUseCase) GetAllConsoles(ctx context.Context) ([]*entity.Console, error) {
@@ -173,22 +170,21 @@ func (uc *consoleUseCase) CreateConsole(ctx context.Context, req *CreateConsoleR
 
 	now := time.Now()
 	console := &entity.Console{
-		ID:              uuid.New(),
-		Name:            req.Name,
-		ConsoleType:     req.ConsoleType,
-		IPAddress:       req.IPAddress,
-		ADBPort:         req.ADBPort,
-		MACAddress:      req.MACAddress,
-		Status:          entity.ConsoleStatusAvailable,
-		ScreenStatus:    entity.ScreenStatusOff,
-		PricePerHour:    req.PricePerHour,
-		DailyPrice:      req.DailyPrice,
-		IncludedSticks:  2,
-		ExtraStickPrice: req.ExtraStickPrice,
-		PricingTiers:    req.PricingTiers,
-		Description:     req.Description,
-		CreatedAt:       now,
-		UpdatedAt:       now,
+		ID:             uuid.New(),
+		Name:           req.Name,
+		ConsoleType:    req.ConsoleType,
+		IPAddress:      req.IPAddress,
+		ADBPort:        req.ADBPort,
+		MACAddress:     req.MACAddress,
+		Status:         entity.ConsoleStatusAvailable,
+		ScreenStatus:   entity.ScreenStatusOff,
+		PricePerHour:   req.PricePerHour,
+		DailyPrice:     req.DailyPrice,
+		IncludedSticks: 2,
+		PricingTiers:   req.PricingTiers,
+		Description:    req.Description,
+		CreatedAt:      now,
+		UpdatedAt:      now,
 	}
 	if req.IncludedSticks > 0 {
 		console.IncludedSticks = req.IncludedSticks
@@ -238,9 +234,6 @@ func (uc *consoleUseCase) UpdateConsole(ctx context.Context, id uuid.UUID, req *
 	}
 	if req.IncludedSticks != nil {
 		console.IncludedSticks = *req.IncludedSticks
-	}
-	if req.ExtraStickPrice != nil {
-		console.ExtraStickPrice = *req.ExtraStickPrice
 	}
 	if req.PricingTiers != nil {
 		if err := req.PricingTiers.Validate(); err != nil {
