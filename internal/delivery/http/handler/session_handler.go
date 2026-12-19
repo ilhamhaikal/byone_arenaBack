@@ -915,6 +915,9 @@ func (h *SessionHandler) AddStick(c *fiber.Ctx) error {
 			return response.NotFound(c, "Sesi tidak ditemukan")
 		case strings.Contains(msg, "SESSION_NOT_ACTIVE"):
 			return response.BadRequest(c, "Sesi sudah tidak aktif")
+		case strings.Contains(msg, "STICK_DISABLED"):
+			return response.BadRequest(c,
+				"Fitur tambah stik sedang dinonaktifkan")
 		case strings.Contains(msg, "STICK_PRICE_NOT_SET"):
 			return response.BadRequest(c,
 				"Harga tambah stik belum diatur. Atur di menu Konsol.")

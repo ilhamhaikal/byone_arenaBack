@@ -157,8 +157,13 @@ func (h *SettingsHandler) GetStickPrice(c *fiber.Ctx) error {
 	if value == "" {
 		value = "1000"
 	}
+	enabled := true
+	if v, err := h.appSettingValue(c, "extra_stick_enabled"); err == nil && v != "" {
+		enabled = v == "true" || v == "1"
+	}
 	return response.OK(c, "Harga tambah stik", fiber.Map{
-		"stickPrice": value,
+		"stickPrice":   value,
+		"stickEnabled": enabled,
 	})
 }
 
@@ -174,7 +179,8 @@ func (h *SettingsHandler) GetStickPrice(c *fiber.Ctx) error {
 // @Router       /api/v1/settings/stick-price [put]
 func (h *SettingsHandler) UpdateStickPrice(c *fiber.Ctx) error {
 	var req struct {
-		StickPrice float64 `json:"stickPrice" validate:"required,gt=0"`
+		StickPrice   float64 `json:"stickPrice" validate:"required,gt=0"`
+		StickEnabled *bool   `json:"stickEnabled"`
 	}
 	if err := c.BodyParser(&req); err != nil {
 		return response.BadRequest(c, "Format request tidak valid")
@@ -186,6 +192,11 @@ func (h *SettingsHandler) UpdateStickPrice(c *fiber.Ctx) error {
 	if err := h.setAppSetting(c, "extra_stick_price", price); err != nil {
 		return response.InternalServerError(c, "Gagal menyimpan harga stik")
 	}
+	if req.StickEnabled != nil {
+		if err := h.setAppSetting(c, "extra_stick_enabled", fmt.Sprintf("%t", *req.StickEnabled)); err != nil {
+			return response.InternalServerError(c, "Gagal menyimpan status tambah stik")
+		}
+	}
 	stored, err := h.appSettingValue(c, "extra_stick_price")
 	if err != nil {
 		return response.InternalServerError(c, "Harga tersimpan tetapi gagal dibaca ulang")
@@ -193,11 +204,17 @@ func (h *SettingsHandler) UpdateStickPrice(c *fiber.Ctx) error {
 	if stored == "" {
 		stored = price
 	}
+	enabled := true
+	if v, err := h.appSettingValue(c, "extra_stick_enabled"); err == nil && v != "" {
+		enabled = v == "true" || v == "1"
+	}
 	audit.Log(h.db, c, "settings.stick_price", "setting", nil, map[string]any{
-		"stickPrice": stored,
+		"stickPrice":   stored,
+		"stickEnabled": enabled,
 	})
 	return response.OK(c, "Harga tambah stik diupdate", fiber.Map{
-		"stickPrice": stored,
+		"stickPrice":   stored,
+		"stickEnabled": enabled,
 	})
 }
 
