@@ -29,6 +29,7 @@ type packageRow struct {
 	Name            string          `gorm:"column:name"`
 	StartTime       string          `gorm:"column:start_time"`
 	EndTime         string          `gorm:"column:end_time"`
+	DaysOfWeek      string          `gorm:"column:days_of_week"`
 	Price           float64         `gorm:"column:price"`
 	DurationMinutes int             `gorm:"column:duration_minutes"`
 	Description     string          `gorm:"column:description"`
@@ -72,8 +73,8 @@ func (r *rentalPackageRepository) Save(ctx context.Context, pkg *entity.RentalPa
 	}
 	var res spID
 	tx := r.db.WithContext(ctx).Raw(
-		fmt.Sprintf("SELECT %s(?, ?, ?::TIME, ?::TIME, ?, ?, ?, ?::JSONB) AS id", spname.Ident("SaveRentalPackage")),
-		pkg.ID, pkg.Name, pkg.StartTime, pkg.EndTime, pkg.Price, pkg.Description, pkg.IsActive, string(b),
+		fmt.Sprintf("SELECT %s(?, ?, ?::TIME, ?::TIME, ?, ?, ?, ?::JSONB, ?) AS id", spname.Ident("SaveRentalPackage")),
+		pkg.ID, pkg.Name, pkg.StartTime, pkg.EndTime, pkg.Price, pkg.Description, pkg.IsActive, string(b), pkg.DaysOfWeek,
 	).Scan(&res)
 	if tx.Error != nil {
 		return uuid.Nil, parseStoredProcError(tx.Error)
@@ -180,6 +181,7 @@ func toPackage(rw packageRow) *entity.RentalPackage {
 		DurationMinutes: rw.DurationMinutes,
 		Description:     rw.Description,
 		IsActive:        rw.IsActive,
+		DaysOfWeek:      rw.DaysOfWeek,
 		CreatedAt:       rw.CreatedAt,
 		UpdatedAt:       rw.UpdatedAt,
 		StartTime:       trimSeconds(rw.StartTime),

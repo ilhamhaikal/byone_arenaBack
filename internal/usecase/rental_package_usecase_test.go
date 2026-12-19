@@ -77,3 +77,34 @@ func TestStartPackageAppliesSetupGraceAtStart(t *testing.T) {
 		t.Fatalf("durasi paket berubah: got %v, want 120m", got)
 	}
 }
+
+func TestNormalizePackageDays(t *testing.T) {
+	cases := []struct {
+		in      string
+		want    string
+		wantErr bool
+	}{
+		{"", "0,6", false},
+		{"1,3,5", "1,3,5", false},
+		{" 5, 1, 1 ", "1,5", false},
+		{"0,1,2,3,4,5,6", "0,1,2,3,4,5,6", false},
+		{"7", "", true},
+		{"a", "", true},
+		{"1,9", "", true},
+	}
+	for _, c := range cases {
+		got, err := normalizePackageDays(c.in)
+		if c.wantErr {
+			if err == nil {
+				t.Fatalf("normalizePackageDays(%q): expected error, got %q", c.in, got)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatalf("normalizePackageDays(%q): %v", c.in, err)
+		}
+		if got != c.want {
+			t.Fatalf("normalizePackageDays(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}

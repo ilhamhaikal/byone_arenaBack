@@ -3,6 +3,9 @@ package usecase
 import (
 	"context"
 	"errors"
+	"sort"
+	"strconv"
+	"strings"
 
 	"byone-arena/internal/domain/entity"
 	"byone-arena/internal/domain/repository"
@@ -20,14 +23,17 @@ type RentalPackageUseCase interface {
 
 // SaveRentalPackageRequest payload simpan paket.
 type SaveRentalPackageRequest struct {
-	ID          uuid.UUID                `json:"id"`
-	Name        string                   `json:"name"      validate:"required,min=2,max=150"`
-	StartTime   string                   `json:"startTime" validate:"required"` // "HH:MM"
-	EndTime     string                   `json:"endTime"   validate:"required"` // "HH:MM"
-	Price       float64                  `json:"price"     validate:"required,gte=0"`
-	Description string                   `json:"description"`
-	IsActive    *bool                    `json:"isActive"`
-	Items       []RentalPackageItemInput `json:"items"`
+	ID          uuid.UUID `json:"id"`
+	Name        string    `json:"name"      validate:"required,min=2,max=150"`
+	StartTime   string    `json:"startTime" validate:"required"` // "HH:MM"
+	EndTime     string    `json:"endTime"   validate:"required"` // "HH:MM"
+	Price       float64   `json:"price"     validate:"required,gte=0"`
+	Description string    `json:"description"`
+	IsActive    *bool     `json:"isActive"`
+	// DaysOfWeek format DOW PostgreSQL: 0=Minggu .. 6=Sabtu, dipisah koma.
+	// Kosong = default 0,6 (Sabtu/Minggu) untuk kompatibilitas paket lama.
+	DaysOfWeek string                   `json:"daysOfWeek"`
+	Items      []RentalPackageItemInput `json:"items"`
 }
 
 // RentalPackageItemInput payload satu baris item bundling.
@@ -64,6 +70,10 @@ func (uc *rentalPackageUseCase) Save(ctx context.Context, req *SaveRentalPackage
 	if req.StartTime == "" || req.EndTime == "" {
 		return nil, errors.New("jam mulai dan selesai wajib diisi")
 	}
+	days, err := normalizePackageDays(req.DaysOfWeek)
+	if err != nil {
+		return nil, err
+	}
 	active := true
 	if req.IsActive != nil {
 		active = *req.IsActive
@@ -83,6 +93,7 @@ func (uc *rentalPackageUseCase) Save(ctx context.Context, req *SaveRentalPackage
 		Price:       req.Price,
 		Description: req.Description,
 		IsActive:    active,
+		DaysOfWeek:  days,
 	}, repoItems)
 	if err != nil {
 		return nil, err
@@ -101,6 +112,33 @@ func (uc *rentalPackageUseCase) Save(ctx context.Context, req *SaveRentalPackage
 
 func (uc *rentalPackageUseCase) Delete(ctx context.Context, id uuid.UUID) error {
 	return uc.repo.Delete(ctx, id)
+}
+
+// normalizePackageDays membersihkan, memvalidasi, dan mengurutkan hari aktif
+// paket. Kosong = default 0,6 (Sabtu/Minggu) agar paket lama tetap sama.
+func normalizePackageDays(s string) (string, error) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		s = "0,6"
+	}
+	if err := validateDaysOfWeek(s); err != nil {
+		return "", err
+	}
+	seen := make(map[int]struct{})
+	for _, part := range strings.Split(s, ",") {
+		d, _ := strconv.Atoi(strings.TrimSpace(part))
+		seen[d] = struct{}{}
+	}
+	days := make([]int, 0, len(seen))
+	for d := range seen {
+		days = append(days, d)
+	}
+	sort.Ints(days)
+	out := make([]string, 0, len(days))
+	for _, d := range days {
+		out = append(out, strconv.Itoa(d))
+	}
+	return strings.Join(out, ","), nil
 }
 
 func (uc *rentalPackageUseCase) StartWithPackage(ctx context.Context, req *StartWithPackageRequest) (*StartSessionResponse, error) {
