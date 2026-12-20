@@ -124,6 +124,8 @@ type createDepositRequest struct {
 	Start string `json:"start"`
 	End   string `json:"end"`
 	Notes string `json:"notes"`
+	// All = setor semua tunai yang belum disetor (admin -> superadmin).
+	All bool `json:"all"`
 }
 
 // Create POST /api/v1/deposits
@@ -142,7 +144,7 @@ func (h *DepositHandler) Create(c *fiber.Ctx) error {
 	end := parseDepositDate(req.End, start)
 	depositRow, err := h.svc.Create(c.Context(), deposit.CreateInput{
 		Actor: actor, Type: req.Type, Date: date, Start: start, End: end,
-		Notes: req.Notes,
+		Notes: req.Notes, All: req.All,
 	})
 	if err != nil {
 		return depositError(c, err)

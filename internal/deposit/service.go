@@ -59,11 +59,14 @@ func (e *OutstandingError) Error() string {
 
 // Summary ringkasan tunai untuk tab rental atau food.
 type Summary struct {
-	Type            string           `json:"type"`
-	Start           string           `json:"start"`
-	End             string           `json:"end"`
-	CashRevenue     float64          `json:"cashRevenue"`
-	Outstanding     float64          `json:"outstanding"`
+	Type        string  `json:"type"`
+	Start       string  `json:"start"`
+	End         string  `json:"end"`
+	CashRevenue float64 `json:"cashRevenue"`
+	Outstanding float64 `json:"outstanding"`
+	// OutstandingAll = seluruh tunai yang belum disetor (termasuk carry over
+	// dari periode lama). Dipakai tombol "Setor Semua".
+	OutstandingAll  float64          `json:"outstandingAll"`
 	CarryOver       float64          `json:"carryOver"`
 	PendingAmount   float64          `json:"pendingAmount"`
 	ConfirmedAmount float64          `json:"confirmedAmount"`
@@ -95,6 +98,8 @@ type CreateInput struct {
 	Start time.Time
 	End   time.Time
 	Notes string
+	// All = setor seluruh tunai yang belum disetor, tanpa batas periode manual.
+	All bool
 }
 
 // ListFilter filter daftar setoran.
@@ -334,7 +339,17 @@ func (s *Service) Summary(ctx context.Context, actor entity.User, depositType st
 		}
 		result.Outstanding = sumSources(ownOutstanding) + sumSources(cashierOutstanding)
 		result.CarryOver = sumSources(ownCarry) + sumSources(cashierCarry)
-		missing, err := s.missingCashier(ctx, depositType, start, end)
+		// Total seluruh tunai yang belum disetor, termasuk carry over.
+		allOwn, err := s.sources(ctx, s.db, depositType, &actor.ID, time.Time{}, end, true)
+		if err != nil {
+			return nil, err
+		}
+		allCashier, err := s.cashierSources(ctx, s.db, depositType, time.Time{}, end, true)
+		if err != nil {
+			return nil, err
+		}
+		result.OutstandingAll = sumSources(allOwn) + sumSources(allCashier)
+		missing, err := s.missingCashier(ctx, depositType, time.Time{}, end)
 		if err != nil {
 			return nil, err
 		}
@@ -343,22 +358,20 @@ func (s *Service) Summary(ctx context.Context, actor entity.User, depositType st
 			result.CanCreate = false
 			result.Message = "Masih ada tunai kasir yang belum disetor atau belum dikonfirmasi. Selesaikan setoran harian kasir terlebih dahulu."
 		} else {
-			result.CanCreate = result.Outstanding > 0
+			result.CanCreate = result.OutstandingAll > 0
 			if !result.CanCreate {
 				if result.PendingAmount > 0 {
 					result.Message = "Setoran sudah dibuat dan menunggu konfirmasi superadmin."
 				} else {
-					result.Message = "Tidak ada tunai yang perlu disetor pada periode ini."
+					result.Message = "Tidak ada tunai yang perlu disetor."
 				}
 			}
 		}
-		// Periode yang dipilih berakhir sebelum setoran terakhir yang sudah
-		// dikonfirmasi tidak boleh dibuat lagi.
+		// Pesan bantu bila periode manual yang dipilih sudah pernah disetor.
 		if lastConfirmedEnd != nil && !end.After(*lastConfirmedEnd) {
-			result.CanCreate = false
 			result.Message = "Periode ini sudah disetor sampai " +
 				lastConfirmedEnd.In(jakarta()).Format("02 Jan 2006 15:04") +
-				". Pilih tanggal akhir hari ini atau setelahnya."
+				". Gunakan tombol Setor Semua atau pilih tanggal akhir hari ini."
 		}
 	} else if isCashierRole(actor.Role) {
 		result.CanCreate = result.Outstanding > 0
@@ -389,35 +402,45 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*entity.CashDepos
 		start, end := dayStart(in.Date), dayEnd(in.Date)
 		level := LevelCashierAdmin
 		targetRole := "admin"
+		queryStart := start
 		if in.Actor.Role == entity.UserRoleAdmin {
 			level = LevelAdminSuper
 			targetRole = "superadmin"
 			start = dayStart(in.Start)
 			end = dayEnd(in.End)
-			// Jika tanggal akhir adalah hari ini, cutoff tepat pada waktu
-			// setoran. Transaksi setelah setoran masuk periode berikutnya.
-			if !dayStart(in.End).Before(dayStart(now)) {
+			if in.All {
+				// Mode "Setor Semua": abaikan periode manual, ambil seluruh
+				// tunai yang belum disetor sampai waktu sekarang.
 				end = now
-			}
-			// Periode menyambung dari setoran admin terakhir yang confirmed.
-			// Cap ke waktu sekarang agar data lama dengan period_end akhir hari
-			// tidak membuat periode mulai di masa depan.
-			if prev := s.lastConfirmedAdminDepositEnd(ctx, tx, in.Actor.ID, depositType); prev != nil {
-				p := *prev
-				// Jangan pernah membuat periode kosong/terbalik. Kalau periode
-				// yang dipilih berakhir sebelum setoran terakhir, beri pesan
-				// yang jelas agar admin memilih tanggal akhir yang benar.
-				if !p.Before(end) {
-					return fmt.Errorf("%w: sudah disetor sampai %s",
-						ErrPeriodAlreadyDeposited,
-						p.In(jakarta()).Format("02 Jan 2006 15:04"))
+				queryStart = time.Time{}
+				if prev := s.lastConfirmedAdminDepositEnd(ctx, tx, in.Actor.ID, depositType); prev != nil && prev.Before(now) {
+					start = *prev
+				} else {
+					start = dayStart(now)
 				}
-				if p.After(start) {
-					start = p
+			} else {
+				// Jika tanggal akhir adalah hari ini, cutoff tepat pada waktu
+				// setoran. Transaksi setelah setoran masuk periode berikutnya.
+				if !dayStart(in.End).Before(dayStart(now)) {
+					end = now
 				}
-			}
-			if !end.After(start) {
-				return ErrInvalidPeriod
+				queryStart = start
+				// Periode menyambung dari setoran admin terakhir yang confirmed.
+				if prev := s.lastConfirmedAdminDepositEnd(ctx, tx, in.Actor.ID, depositType); prev != nil {
+					p := *prev
+					if !p.Before(end) {
+						return fmt.Errorf("%w: sudah disetor sampai %s",
+							ErrPeriodAlreadyDeposited,
+							p.In(jakarta()).Format("02 Jan 2006 15:04"))
+					}
+					if p.After(start) {
+						start = p
+					}
+					queryStart = start
+				}
+				if !end.After(start) {
+					return ErrInvalidPeriod
+				}
 			}
 		}
 		target, err := s.targetUser(ctx, targetRole)
@@ -432,18 +455,19 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*entity.CashDepos
 				return err
 			}
 		} else {
-			// Tunai admin pada rentang periode yang belum disetor.
-			own, err := s.sources(ctx, tx, depositType, &in.Actor.ID, start, end, true)
+			// Tunai admin pada rentang periode yang belum disetor. Mode All
+			// memakai queryStart nol agar carry over lama ikut tersetor.
+			own, err := s.sources(ctx, tx, depositType, &in.Actor.ID, queryStart, end, true)
 			if err != nil {
 				return err
 			}
 			rows = append(rows, own...)
-			cashier, err := s.cashierSources(ctx, tx, depositType, start, end, true)
+			cashier, err := s.cashierSources(ctx, tx, depositType, queryStart, end, true)
 			if err != nil {
 				return err
 			}
 			rows = append(rows, cashier...)
-			missing, err := s.missingCashier(ctx, depositType, start, end)
+			missing, err := s.missingCashier(ctx, depositType, queryStart, end)
 			if err != nil {
 				return err
 			}
