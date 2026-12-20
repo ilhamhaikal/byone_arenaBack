@@ -68,7 +68,8 @@ func depositError(c *fiber.Ctx, err error) error {
 	case errors.Is(err, deposit.ErrCashierPending):
 		return response.ConflictCode(c, "cashier_deposit_pending", err.Error())
 	case errors.Is(err, deposit.ErrNoCash), errors.Is(err, deposit.ErrInvalidType),
-		errors.Is(err, deposit.ErrInvalidPeriod), errors.Is(err, deposit.ErrTargetNotFound):
+		errors.Is(err, deposit.ErrInvalidPeriod), errors.Is(err, deposit.ErrTargetNotFound),
+		errors.Is(err, deposit.ErrPeriodAlreadyDeposited):
 		return response.BadRequest(c, err.Error())
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		return response.NotFound(c, "Setoran tidak ditemukan")

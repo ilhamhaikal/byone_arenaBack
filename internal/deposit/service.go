@@ -34,13 +34,14 @@ const (
 )
 
 var (
-	ErrNoCash           = errors.New("tidak ada tunai yang perlu disetor pada periode ini")
-	ErrInvalidType      = errors.New("jenis setoran tidak valid")
-	ErrInvalidPeriod    = errors.New("periode setoran tidak valid")
-	ErrForbidden        = errors.New("tidak berhak melakukan aksi ini")
-	ErrAlreadyProcessed = errors.New("setoran sudah diproses")
-	ErrTargetNotFound   = errors.New("tujuan setoran tidak ditemukan")
-	ErrCashierPending   = errors.New("masih ada tunai kasir yang belum disetor atau belum dikonfirmasi")
+	ErrNoCash                 = errors.New("tidak ada tunai yang perlu disetor pada periode ini")
+	ErrInvalidType            = errors.New("jenis setoran tidak valid")
+	ErrInvalidPeriod          = errors.New("periode setoran tidak valid")
+	ErrPeriodAlreadyDeposited = errors.New("periode setoran sudah pernah disetor")
+	ErrForbidden              = errors.New("tidak berhak melakukan aksi ini")
+	ErrAlreadyProcessed       = errors.New("setoran sudah diproses")
+	ErrTargetNotFound         = errors.New("tujuan setoran tidak ditemukan")
+	ErrCashierPending         = errors.New("masih ada tunai kasir yang belum disetor atau belum dikonfirmasi")
 )
 
 // OutstandingError mengembalikan rincian tunai yang belum disetor saat logout.
@@ -72,6 +73,10 @@ type Summary struct {
 	TargetUserID    string           `json:"targetUserId,omitempty"`
 	TargetName      string           `json:"targetName,omitempty"`
 	TargetRole      string           `json:"targetRole,omitempty"`
+	// LastConfirmedEnd = akhir periode setoran admin terakhir yang sudah
+	// dikonfirmasi. Dipakai UI untuk mencegah memilih periode yang sudah
+	// disetor.
+	LastConfirmedEnd *time.Time `json:"lastConfirmedEnd,omitempty"`
 }
 
 // MissingCashier adalah sumber tunai kasir yang belum masuk setoran confirmed.
@@ -241,6 +246,12 @@ func (s *Service) Summary(ctx context.Context, actor entity.User, depositType st
 		End:   end.Add(-time.Nanosecond).Format("2006-01-02"),
 	}
 
+	var lastConfirmedEnd *time.Time
+	if actor.Role == entity.UserRoleAdmin {
+		lastConfirmedEnd = s.lastConfirmedAdminDepositEnd(ctx, s.db, actor.ID, depositType)
+		result.LastConfirmedEnd = lastConfirmedEnd
+	}
+
 	own, err := s.sources(ctx, s.db, depositType, &actor.ID, start, end, false)
 	if err != nil {
 		return nil, err
@@ -341,6 +352,14 @@ func (s *Service) Summary(ctx context.Context, actor entity.User, depositType st
 				}
 			}
 		}
+		// Periode yang dipilih berakhir sebelum setoran terakhir yang sudah
+		// dikonfirmasi tidak boleh dibuat lagi.
+		if lastConfirmedEnd != nil && !end.After(*lastConfirmedEnd) {
+			result.CanCreate = false
+			result.Message = "Periode ini sudah disetor sampai " +
+				lastConfirmedEnd.In(jakarta()).Format("02 Jan 2006 15:04") +
+				". Pilih tanggal akhir hari ini atau setelahnya."
+		}
 	} else if isCashierRole(actor.Role) {
 		result.CanCreate = result.Outstanding > 0
 		if !result.CanCreate {
@@ -385,8 +404,13 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*entity.CashDepos
 			// tidak membuat periode mulai di masa depan.
 			if prev := s.lastConfirmedAdminDepositEnd(ctx, tx, in.Actor.ID, depositType); prev != nil {
 				p := *prev
-				if p.After(now) {
-					p = now
+				// Jangan pernah membuat periode kosong/terbalik. Kalau periode
+				// yang dipilih berakhir sebelum setoran terakhir, beri pesan
+				// yang jelas agar admin memilih tanggal akhir yang benar.
+				if !p.Before(end) {
+					return fmt.Errorf("%w: sudah disetor sampai %s",
+						ErrPeriodAlreadyDeposited,
+						p.In(jakarta()).Format("02 Jan 2006 15:04"))
 				}
 				if p.After(start) {
 					start = p
