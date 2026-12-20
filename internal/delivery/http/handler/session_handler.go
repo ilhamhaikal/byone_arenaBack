@@ -562,12 +562,12 @@ func (h *SessionHandler) ChangeDuration(c *fiber.Ctx) error {
 				"Gunakan tombol Tambah untuk menambah durasi")
 		case strings.Contains(msg, "SESSION_ALREADY_PAID"):
 			return response.BadRequest(c,
-				"Sesi sudah dibayar. Pengurangan durasi memerlukan refund; hubungi admin.")
+				"Sesi sudah dibayar. Perubahan durasi memerlukan refund; hubungi admin.")
 		case strings.Contains(msg, "NO_PENDING_PAYMENT"):
 			return response.BadRequest(c, "Sesi ini tidak memiliki tagihan pending")
 		case strings.Contains(msg, "DURATION_CHANGE_NOT_SUPPORTED"):
 			return response.BadRequest(c,
-				"Sesi ini tidak mendukung ubah durasi (paket/bonus/diskon)")
+				"Sesi ini tidak mendukung ubah durasi (paket/bank waktu/poin/diskon)")
 		case strings.Contains(msg, "DURATION_INVALID"):
 			return response.BadRequest(c, "Durasi tidak valid")
 		default:
@@ -637,6 +637,10 @@ func (h *SessionHandler) Cancel(c *fiber.Ctx) error {
 	}
 
 	if err := h.sessionUC.CancelSession(c.Context(), id); err != nil {
+		if strings.Contains(err.Error(), "SESSION_ALREADY_PAID") {
+			return response.BadRequest(c,
+				"Sesi sudah memiliki pembayaran lunas. Lakukan refund terlebih dahulu.")
+		}
 		return response.BadRequest(c, err.Error())
 	}
 
