@@ -328,37 +328,8 @@ func (h *SessionHandler) End(c *fiber.Ctx) error {
 		return response.BadRequest(c, "Format ID tidak valid")
 	}
 
-	// Non-member: "Akhiri" otomatis menyimpan sisa waktu berbayar 24 jam.
-	// Member tetap memakai jalur EndSession (bank waktu tanpa kedaluwarsa).
-	saved, saveErr := h.saveNonMemberTime(c, id, "ended_saved")
-	if saveErr == nil && saved != nil && !saved.Saved && saved.Reason == "pending" {
-		// Jangan akhiri sesi non-member yang masih punya tagihan pending:
-		// sisa waktunya tidak boleh hilang. UI EndSessionDialog sudah
-		// melunasi pending sebelum memanggil endpoint ini.
-		return response.BadRequest(c, saveTimeReasonMessage("pending"))
-	}
-	if saveErr == nil && saved != nil && saved.Saved {
-		var session entity.Session
-		if err := h.db.WithContext(c.Context()).
-			Preload("Console").First(&session, "id = ?", id).Error; err != nil {
-			return response.InternalServerError(c, "Sesi tersimpan tetapi gagal dibaca ulang")
-		}
-		audit.Log(h.db, c, "session.end", "session", &id, map[string]any{
-			"durationMinutes": session.DurationMinutes,
-			"totalPrice":      session.TotalPrice,
-			"savedMinutes":    saved.RemainingMinutes,
-			"expiresAt":       saved.ExpiresAt,
-		})
-		if uid := audit.CurrentUserID(c); uid != nil {
-			h.db.WithContext(c.Context()).Exec(
-				"SELECT "+spname.Ident("SetSessionEndedBy")+"(?::uuid, ?::uuid)", id, *uid)
-		}
-		deactivateSessionTvNotifications(h.db.WithContext(c.Context()), session.ConsoleID)
-		h.hub.BroadcastSessionEnded(&session, session.ConsoleID)
-		return response.OK(c, fmt.Sprintf(
-			"Sesi diakhiri. Sisa %d menit disimpan.", saved.RemainingMinutes), session)
-	}
-
+	// "Akhiri" selalu menyelesaikan sesi. Penyimpanan sisa waktu hanya
+	// dilakukan lewat tombol/endpoint "Simpan Waktu" secara eksplisit.
 	session, err := h.sessionUC.EndSession(c.Context(), id)
 	if err != nil {
 		return response.BadRequest(c, err.Error())
