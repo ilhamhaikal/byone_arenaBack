@@ -47,7 +47,7 @@ func paymentConfirmErrorMessage(err error) string {
 		return ""
 	}
 	if strings.Contains(err.Error(), "SESSION_NOT_BILLABLE") {
-		return "Pembayaran tidak bisa dikonfirmasi karena sesi sudah dibatalkan atau disimpan/terputus."
+		return "Pembayaran tidak bisa dikonfirmasi karena sesi sudah dibatalkan."
 	}
 	return err.Error()
 }
