@@ -308,7 +308,8 @@ SELECT p.id AS payment_id,
        s.start_time,
        s.end_time,
        s.booked_duration_minutes,
-       ROW_NUMBER() OVER (PARTITION BY p.session_id ORDER BY p.created_at, p.id) AS payment_seq
+       ROW_NUMBER() OVER (PARTITION BY p.session_id ORDER BY p.created_at, p.id) AS payment_seq,
+       ROW_NUMBER() OVER (ORDER BY p.paid_at ASC NULLS LAST, p.created_at, p.id) AS transaction_no
   FROM payments p
   JOIN sessions s ON s.id = p.session_id
   JOIN consoles c ON c.id = s.console_id

@@ -86,5 +86,8 @@ type RentalTransactionRow struct {
 	EndTime               *time.Time `json:"endTime"               gorm:"column:end_time"`
 	BookedDurationMinutes int        `json:"bookedDurationMinutes" gorm:"column:booked_duration_minutes"`
 	PaymentSeq            int        `json:"paymentSeq"            gorm:"column:payment_seq"`
-	IsExtension           bool       `json:"isExtension"           gorm:"-"`
+	// TransactionNo = nomor urut transaksi (1,2,3,...) pada rentang yang
+	// diminta. Dipakai halaman Riwayat agar mudah diaudit.
+	TransactionNo int  `json:"transactionNo" gorm:"column:transaction_no"`
+	IsExtension   bool `json:"isExtension"   gorm:"-"`
 }
