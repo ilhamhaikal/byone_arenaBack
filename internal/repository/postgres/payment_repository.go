@@ -57,7 +57,10 @@ func (r *paymentRepository) FindBySessionID(ctx context.Context, sessionID uuid.
 
 func (r *paymentRepository) FindAllBySessionID(ctx context.Context, sessionID uuid.UUID) ([]*entity.Payment, error) {
 	var payments []*entity.Payment
-	result := r.db.WithContext(ctx).Where("session_id = ?", sessionID).Order("created_at ASC").Find(&payments)
+	// Preload voucher agar struk bisa menampilkan kode/nama voucher dan
+	// nominal diskonnya.
+	result := r.db.WithContext(ctx).Preload("Voucher").
+		Where("session_id = ?", sessionID).Order("created_at ASC").Find(&payments)
 	if result.Error != nil {
 		return nil, result.Error
 	}
