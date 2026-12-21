@@ -5,4 +5,4 @@
 package version
 
 // Version adalah versi rilis Byone Arena.
-var Version = "1.1.3"
+var Version = "1.1.4"
