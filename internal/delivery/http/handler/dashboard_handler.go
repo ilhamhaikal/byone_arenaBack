@@ -88,7 +88,7 @@ func (h *DashboardHandler) GetSummary(c *fiber.Ctx) error {
 	// Logika query ada di stored procedure InterruptedSessions.
 	var interrupted []entity.InterruptedSessionSummary
 	_ = h.db.WithContext(c.Context()).Raw(
-		"SELECT * FROM "+spname.Ident("InterruptedSessions")+"(?)", 20,
+		"SELECT * FROM "+spname.Ident("InterruptedSessions")+"(?)", 100,
 	).Scan(&interrupted).Error
 	if interrupted == nil {
 		interrupted = []entity.InterruptedSessionSummary{}

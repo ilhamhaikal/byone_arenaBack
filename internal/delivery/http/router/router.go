@@ -391,7 +391,7 @@ func Setup(app *fiber.App, h *Handlers, cfg *config.Config, db *gorm.DB) {
 	sessions.Post("/:id/change-duration", middleware.RequireWrite("rental"), h.Session.ChangeDuration)   // ubah durasi/tagihan sesi belum dibayar
 	sessions.Post("/:id/sticks", middleware.RequireWrite("rental"), h.Session.AddStick)                  // tambah stik/controller pada sesi aktif
 	sessions.Post("/:id/extend", middleware.RequireWrite("rental"), h.Session.Extend)                    // tambah waktu sewa
-	sessions.Post("/:id/recover", middleware.AdminOnly(), h.Session.Recover)                             // pulihkan sesi terputus (listrik/offline)
+	sessions.Post("/:id/recover", middleware.RequireWrite("rental"), h.Session.Recover)                  // pulihkan sesi terputus (listrik/offline) — admin & kasir
 	sessions.Post("/:id/promo-bonus", middleware.RequireWrite("rental"), h.Promo.ApplyToSession)         // pakai bonus waktu promo
 	sessions.Get("/:session_id/payment", h.Payment.GetBySession)
 	sessions.Get("/:session_id/payments", h.Payment.GetAllBySession)                                                           // SEMUA payment sesi (base + tiap extend) + ringkasan total
@@ -410,6 +410,7 @@ func Setup(app *fiber.App, h *Handlers, cfg *config.Config, db *gorm.DB) {
 	// Payment routes — baca dan tulis hanya untuk user dengan akses menu Rental.
 	payments := protected.Group("/payments", middleware.RequirePermission("rental"))
 	payments.Get("/pending", h.Payment.GetPendingExtensions) // list pending extend payments — HARUS sebelum /:id
+	payments.Get("/history", h.Payment.GetRentalHistory)     // riwayat per transaksi (pembayaran) — HARUS sebelum /:id
 	payments.Get("/:id", h.Payment.GetByID)
 	payments.Post("/", middleware.RequireWrite("rental"), h.Payment.Create)
 	payments.Patch("/:id/refund", middleware.RequireWrite("rental"), h.Payment.Refund)

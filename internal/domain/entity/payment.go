@@ -63,3 +63,28 @@ type Payment struct {
 }
 
 func (Payment) TableName() string { return "payments" }
+
+// RentalTransactionRow adalah satu baris transaksi pembayaran rental untuk
+// halaman Riwayat. Satu sesi dapat menghasilkan beberapa baris (pembayaran
+// awal, perpanjangan, pelunasan, koreksi, dan sebagainya).
+type RentalTransactionRow struct {
+	PaymentID             uuid.UUID  `json:"paymentId"             gorm:"column:payment_id"`
+	SessionID             uuid.UUID  `json:"sessionId"             gorm:"column:session_id"`
+	PaidAt                *time.Time `json:"paidAt"                gorm:"column:paid_at"`
+	Amount                float64    `json:"amount"                gorm:"column:amount"`
+	DiscountAmount        float64    `json:"discountAmount"        gorm:"column:discount_amount"`
+	AutoDiscountAmount    float64    `json:"autoDiscountAmount"    gorm:"column:auto_discount_amount"`
+	TotalPayment          float64    `json:"totalPayment"          gorm:"column:total_payment"`
+	PaymentMethod         string     `json:"paymentMethod"         gorm:"column:payment_method"`
+	PaymentKind           string     `json:"paymentKind"           gorm:"column:payment_kind"`
+	Notes                 string     `json:"notes"                 gorm:"column:notes"`
+	ConsoleName           string     `json:"consoleName"           gorm:"column:console_name"`
+	ConsoleType           string     `json:"consoleType"           gorm:"column:console_type"`
+	CustomerName          string     `json:"customerName"          gorm:"column:customer_name"`
+	SessionStatus         string     `json:"sessionStatus"         gorm:"column:session_status"`
+	StartTime             time.Time  `json:"startTime"             gorm:"column:start_time"`
+	EndTime               *time.Time `json:"endTime"               gorm:"column:end_time"`
+	BookedDurationMinutes int        `json:"bookedDurationMinutes" gorm:"column:booked_duration_minutes"`
+	PaymentSeq            int        `json:"paymentSeq"            gorm:"column:payment_seq"`
+	IsExtension           bool       `json:"isExtension"           gorm:"-"`
+}

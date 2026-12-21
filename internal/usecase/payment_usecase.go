@@ -16,6 +16,9 @@ type PaymentUseCase interface {
 	GetPaymentBySessionID(ctx context.Context, sessionID uuid.UUID) (*entity.Payment, error)
 	// GetPaymentsBySessionID mengembalikan SEMUA payment milik satu sesi (base + tiap perpanjangan)
 	GetPaymentsBySessionID(ctx context.Context, sessionID uuid.UUID) ([]*entity.Payment, error)
+	// GetRentalTransactionHistory mengambil riwayat transaksi pembayaran rental.
+	// date kosong = semua tanggal; format YYYY-MM-DD.
+	GetRentalTransactionHistory(ctx context.Context, date string) ([]*entity.RentalTransactionRow, error)
 	CreateCashPayment(ctx context.Context, req *CreateCashPaymentRequest) (*entity.Payment, error)
 	RefundPayment(ctx context.Context, id uuid.UUID) (*entity.Payment, error)
 }
@@ -58,6 +61,10 @@ func (uc *paymentUseCase) GetPaymentByID(ctx context.Context, id uuid.UUID) (*en
 
 func (uc *paymentUseCase) GetPaymentBySessionID(ctx context.Context, sessionID uuid.UUID) (*entity.Payment, error) {
 	return uc.paymentRepo.FindBySessionID(ctx, sessionID)
+}
+
+func (uc *paymentUseCase) GetRentalTransactionHistory(ctx context.Context, date string) ([]*entity.RentalTransactionRow, error) {
+	return uc.paymentRepo.FindRentalTransactionHistory(ctx, date)
 }
 
 func (uc *paymentUseCase) GetPaymentsBySessionID(ctx context.Context, sessionID uuid.UUID) ([]*entity.Payment, error) {

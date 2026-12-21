@@ -467,3 +467,33 @@ func (h *PaymentHandler) GetPendingExtensions(c *fiber.Ctx) error {
 		"payments":     list,
 	})
 }
+
+// GetRentalHistory godoc
+// @Summary      Riwayat transaksi pembayaran rental
+// @Description  Mengembalikan satu baris per pembayaran rental yang sudah lunas
+// @Description  (termasuk perpanjangan), sehingga jumlah baris sama dengan jumlah transaksi.
+// @Description  Parameter date opsional (YYYY-MM-DD) memfilter berdasarkan tanggal bayar (paid_at).
+// @Tags         Pembayaran
+// @Produce      json
+// @Security     BearerAuth
+// @Param        date  query     string  false  "Tanggal bayar (YYYY-MM-DD). Kosong = semua tanggal"
+// @Success      200   {object}  response.Response{data=[]entity.RentalTransactionRow}
+// @Failure      400   {object}  response.ErrorResponse
+// @Failure      401   {object}  response.ErrorResponse
+// @Router       /api/v1/payments/history [get]
+func (h *PaymentHandler) GetRentalHistory(c *fiber.Ctx) error {
+	date := strings.TrimSpace(c.Query("date"))
+	if date != "" {
+		if _, err := time.Parse("2006-01-02", date); err != nil {
+			return response.BadRequest(c, "Format tanggal harus YYYY-MM-DD")
+		}
+	}
+	rows, err := h.paymentUC.GetRentalTransactionHistory(c.Context(), date)
+	if err != nil {
+		return response.InternalServerError(c, "Gagal mengambil riwayat transaksi")
+	}
+	if rows == nil {
+		rows = []*entity.RentalTransactionRow{}
+	}
+	return response.OK(c, "Riwayat transaksi berhasil diambil", rows)
+}

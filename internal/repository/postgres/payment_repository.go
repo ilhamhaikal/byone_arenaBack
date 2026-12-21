@@ -284,3 +284,48 @@ func (r *paymentRepository) GetPaymentMethodSummary(ctx context.Context, startDa
 	}
 	return out, nil
 }
+
+// FindRentalTransactionHistory mengembalikan satu baris per pembayaran rental
+// yang sudah lunas. Dipakai halaman Riwayat agar jumlah baris sama dengan
+// jumlah transaksi (perpanjangan/pelunasan tidak digabung ke sesi).
+func (r *paymentRepository) FindRentalTransactionHistory(ctx context.Context, date string) ([]*entity.RentalTransactionRow, error) {
+	var rows []*entity.RentalTransactionRow
+	query := `
+SELECT p.id AS payment_id,
+       p.session_id,
+       p.paid_at,
+       p.amount,
+       p.discount_amount,
+       p.auto_discount_amount,
+       p.total_payment,
+       p.payment_method,
+       p.payment_kind,
+       COALESCE(p.notes, '') AS notes,
+       c.name AS console_name,
+       c.console_type,
+       COALESCE(cust.name, 'Umum') AS customer_name,
+       s.status AS session_status,
+       s.start_time,
+       s.end_time,
+       s.booked_duration_minutes,
+       ROW_NUMBER() OVER (PARTITION BY p.session_id ORDER BY p.created_at, p.id) AS payment_seq
+  FROM payments p
+  JOIN sessions s ON s.id = p.session_id
+  JOIN consoles c ON c.id = s.console_id
+  LEFT JOIN customers cust ON cust.id = s.customer_id
+ WHERE p.payment_status = 'paid'
+   AND p.session_id IS NOT NULL`
+	args := []any{}
+	if date != "" {
+		query += ` AND p.paid_at::date = ?::date`
+		args = append(args, date)
+	}
+	query += ` ORDER BY p.paid_at DESC NULLS LAST, p.created_at DESC`
+	if err := r.db.WithContext(ctx).Raw(query, args...).Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		row.IsExtension = row.PaymentKind == "extension" || row.PaymentSeq > 1
+	}
+	return rows, nil
+}
