@@ -121,7 +121,13 @@ func (h *NotificationHandler) GetAllNotifications(c *fiber.Ctx) error {
 	var list []entity.TvNotification
 	query := h.db.Order("created_at DESC")
 	if c.Query("active") == "true" {
+		// TV client: sertakan notifikasi sistem (sisa waktu, perpanjangan,
+		// pembayaran tertunda, dll.) agar tetap tampil di layar TV.
 		query = query.Where("is_active = ?", true)
+	} else {
+		// Menu Notifikasi admin: sembunyikan notifikasi sistem supaya tidak
+		// memenuhi log. Notifikasi buatan admin tetap tampil.
+		query = query.Where("is_system = ?", false)
 	}
 	if err := query.Find(&list).Error; err != nil {
 		return response.InternalServerError(c, "Gagal mengambil data notifikasi")

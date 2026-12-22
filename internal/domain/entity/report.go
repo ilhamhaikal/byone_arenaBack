@@ -134,6 +134,13 @@ type StaffRevenueTotals struct {
 	Game        float64 `json:"game"`
 	Total       float64 `json:"total"`
 
+	// CashRevenue = pendapatan tunai yang masuk jalur setoran (rental tunai +
+	// makanan tunai). DepositedCash = bagian yang sudah masuk setoran
+	// (pending/confirmed, bukan rejected). DepositStatus: sudah|belum|none.
+	CashRevenue   float64 `json:"cashRevenue"`
+	DepositedCash float64 `json:"depositedCash"`
+	DepositStatus string  `json:"depositStatus"`
+
 	RentalTrx      int `json:"rentalTrx"`
 	FoodTrx        int `json:"foodTrx"`
 	DailyRentalTrx int `json:"dailyRentalTrx"`

@@ -33,7 +33,11 @@ type TvNotification struct {
 	// AutoShow=true untuk notifikasi sistem (pesanan, perpanjangan, pembayaran
 	// tertunda) yang boleh tampil sendiri. Notifikasi buatan admin (himbauan/
 	// promosi) default false: hanya tampil saat admin menekan "Tampilkan".
-	AutoShow        bool       `json:"autoShow"         gorm:"not null;default:true"`
+	AutoShow bool `json:"autoShow" gorm:"not null;default:true"`
+	// IsSystem=true untuk notifikasi operasional otomatis (sisa waktu,
+	// perpanjangan, pembayaran tertunda, dsb). Tetap tampil di TV, tetapi
+	// TIDAK ditampilkan sebagai log di menu Notifikasi admin.
+	IsSystem        bool       `json:"isSystem"         gorm:"not null;default:false"`
 	LastTriggeredAt *time.Time `json:"lastTriggeredAt,omitempty" gorm:"column:last_triggered_at"`
 	CreatedAt       time.Time  `json:"createdAt"        gorm:"autoCreateTime"`
 	UpdatedAt       time.Time  `json:"updatedAt"        gorm:"autoUpdateTime"`

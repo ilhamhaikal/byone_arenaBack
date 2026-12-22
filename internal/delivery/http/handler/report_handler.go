@@ -96,6 +96,45 @@ func (h *ReportHandler) GetStaffReport(c *fiber.Ctx) error {
 		return response.BadRequest(c, err.Error())
 	}
 
+	// Status setoran tunai per petugas/hari. Sumber yang dihitung sama dengan
+	// sumber setoran: pembayaran rental tunai + pesanan makanan tunai.
+	var cashRows []staffCashDepositRow
+	if err := h.db.WithContext(c.Context()).Raw(`
+WITH cash_sources AS (
+    SELECT p.created_by AS user_id, p.paid_at::date AS report_date,
+           p.total_payment AS amount, p.id AS source_id,
+           'rental_payment'::varchar AS source_type
+      FROM payments p
+     WHERE p.payment_status = 'paid'
+       AND p.session_id IS NOT NULL
+       AND p.payment_method = 'cash'
+       AND p.paid_at::date BETWEEN ?::date AND ?::date
+    UNION ALL
+    SELECT fo.created_by, fo.updated_at::date,
+           GREATEST(fo.total_amount - COALESCE(fo.discount_amount, 0), 0),
+           fo.id, 'food_order'::varchar
+      FROM food_orders fo
+     WHERE fo.payment_method = 'cash'
+       AND fo.status = 'served'
+       AND fo.updated_at::date BETWEEN ?::date AND ?::date
+)
+SELECT cs.user_id, cs.report_date,
+       COALESCE(SUM(cs.amount), 0) AS cash_revenue,
+       COALESCE(SUM(CASE WHEN d.id IS NOT NULL AND d.status <> 'rejected'
+                         THEN i.amount ELSE 0 END), 0) AS deposited_cash
+  FROM cash_sources cs
+  LEFT JOIN cash_deposit_items i
+         ON i.source_type = cs.source_type AND i.source_id = cs.source_id
+  LEFT JOIN cash_deposits d ON d.id = i.deposit_id
+ GROUP BY cs.user_id, cs.report_date`, startDate, endDate, startDate, endDate).
+		Scan(&cashRows).Error; err != nil {
+		return response.BadRequest(c, err.Error())
+	}
+	cashMap := make(map[string]staffCashDepositRow, len(cashRows))
+	for _, row := range cashRows {
+		cashMap[staffDayKey(row.UserID, row.ReportDate)] = row
+	}
+
 	var loginRows []entity.StaffLoginRow
 	if err := h.db.WithContext(c.Context()).Raw(
 		"SELECT * FROM "+spname.Ident("StaffLoginSessions")+"(?::DATE, ?::DATE, ?::UUID)",
@@ -192,6 +231,10 @@ func (h *ReportHandler) GetStaffReport(c *fiber.Ctx) error {
 		day.Revenue.FoodTrx += row.FoodTrx
 		day.Revenue.DailyRentalTrx += row.DailyRentalTrx
 		day.Revenue.MembershipTrx += row.MembershipTrx
+		if cr, ok := cashMap[staffDayKey(row.UserID, row.ReportDate)]; ok {
+			day.Revenue.CashRevenue += cr.CashRevenue
+			day.Revenue.DepositedCash += cr.DepositedCash
+		}
 	}
 
 	for _, row := range loginRows {
@@ -363,6 +406,35 @@ func applyShiftAttendance(s *entity.StaffLoginSession, shifts []entity.Shift, lo
 	}
 }
 
+// staffCashDepositRow baris pendapatan tunai + bagian yang sudah disetor.
+type staffCashDepositRow struct {
+	UserID        *uuid.UUID `gorm:"column:user_id"`
+	ReportDate    time.Time  `gorm:"column:report_date"`
+	CashRevenue   float64    `gorm:"column:cash_revenue"`
+	DepositedCash float64    `gorm:"column:deposited_cash"`
+}
+
+func staffDayKey(id *uuid.UUID, date time.Time) string {
+	key := "unknown"
+	if id != nil {
+		key = id.String()
+	}
+	return key + "|" + date.In(reportLocation()).Format("2006-01-02")
+}
+
+// staffDepositStatus: sudah = seluruh tunai sudah masuk setoran (pending/
+// confirmed), belum = masih ada tunai yang belum disetor, none = tidak ada
+// tunai pada hari/periode itu.
+func staffDepositStatus(cash, deposited float64) string {
+	if cash <= 0.005 {
+		return "none"
+	}
+	if deposited+0.5 >= cash {
+		return "sudah"
+	}
+	return "belum"
+}
+
 func finalizeStaffUser(u *entity.StaffReportUser) {
 	sort.Slice(u.Days, func(i, j int) bool { return u.Days[i].Date < u.Days[j].Date })
 	for i := range u.Days {
@@ -372,8 +444,11 @@ func finalizeStaffUser(u *entity.StaffReportUser) {
 		r := u.Days[i].Revenue
 		r.Total = r.Rental + r.Food + r.DailyRental + r.Membership + r.Game
 		r.TotalTrx = r.RentalTrx + r.FoodTrx + r.DailyRentalTrx + r.MembershipTrx + r.GameTrx
+		r.DepositStatus = staffDepositStatus(r.CashRevenue, r.DepositedCash)
 		u.Days[i].Revenue = r
 
+		u.Totals.CashRevenue += r.CashRevenue
+		u.Totals.DepositedCash += r.DepositedCash
 		u.Totals.Rental += r.Rental
 		u.Totals.Food += r.Food
 		u.Totals.DailyRental += r.DailyRental
@@ -387,6 +462,7 @@ func finalizeStaffUser(u *entity.StaffReportUser) {
 	}
 	u.Totals.Total = u.Totals.Rental + u.Totals.Food + u.Totals.DailyRental + u.Totals.Membership + u.Totals.Game
 	u.Totals.TotalTrx = u.Totals.RentalTrx + u.Totals.FoodTrx + u.Totals.DailyRentalTrx + u.Totals.MembershipTrx + u.Totals.GameTrx
+	u.Totals.DepositStatus = staffDepositStatus(u.Totals.CashRevenue, u.Totals.DepositedCash)
 }
 
 // GetDepositReport godoc
