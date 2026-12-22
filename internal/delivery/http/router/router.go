@@ -299,6 +299,10 @@ func Setup(app *fiber.App, h *Handlers, cfg *config.Config, db *gorm.DB) {
 		middleware.RequirePermission("console"), h.Settings.GetStickPrice)
 	protected.Put("/settings/stick-price",
 		middleware.RequirePermission("console.price"), h.Settings.UpdateStickPrice)
+	protected.Get("/settings/setup-grace",
+		middleware.RequirePermission("console"), h.Settings.GetSetupGrace)
+	protected.Put("/settings/setup-grace",
+		middleware.RequireWrite("console"), h.Settings.UpdateSetupGrace)
 
 	// Console routes — lihat butuh menu Konsol, ubah butuh console.write.
 	consoles := protected.Group("/consoles", middleware.RequirePermission("console"))

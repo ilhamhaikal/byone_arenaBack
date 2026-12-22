@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -247,6 +248,39 @@ func (r *sessionRepository) CreateWithPayment(ctx context.Context, session *enti
 		payment.PaymentStatus = entity.PaymentStatusPending
 	}
 	return payment, nil
+}
+
+// GetSetupGrace membaca pengaturan toleransi awal sesi dari app_settings.
+// Default: aktif, 2 menit. Nilai dibatasi 0..5 menit.
+func (r *sessionRepository) GetSetupGrace(ctx context.Context) (bool, int, error) {
+	read := func(key string) string {
+		var row struct {
+			Value string `gorm:"column:value"`
+		}
+		if err := r.db.WithContext(ctx).Raw(
+			"SELECT * FROM "+spname.Ident("AppSettingValue")+"(?::text)", key,
+		).Scan(&row).Error; err != nil {
+			return ""
+		}
+		return strings.TrimSpace(row.Value)
+	}
+	enabled := true
+	if v := read("setup_grace_enabled"); v != "" {
+		enabled = v == "true" || v == "1"
+	}
+	minutes := 2
+	if v := read("setup_grace_minutes"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			minutes = n
+		}
+	}
+	if minutes < 0 {
+		minutes = 0
+	}
+	if minutes > 5 {
+		minutes = 5
+	}
+	return enabled, minutes, nil
 }
 
 // AddSetupGrace menggeser waktu MULAI sesi (dan jadwal selesainya) sebesar

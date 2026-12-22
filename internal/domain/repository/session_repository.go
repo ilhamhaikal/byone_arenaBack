@@ -24,6 +24,8 @@ type SessionRepository interface {
 	// AddSetupGrace menggeser start_time dan end_scheduled_at untuk memberi
 	// waktu persiapan konsol di awal sesi, tanpa mengubah menit berbayar/harga.
 	AddSetupGrace(ctx context.Context, id uuid.UUID, minutes int) (*entity.Session, error)
+	// GetSetupGrace membaca pengaturan toleransi waktu persiapan di awal sesi.
+	GetSetupGrace(ctx context.Context) (bool, int, error)
 	Update(ctx context.Context, session *entity.Session) error
 	UpdateStatus(ctx context.Context, id uuid.UUID, status entity.SessionStatus) error
 	Delete(ctx context.Context, id uuid.UUID) error

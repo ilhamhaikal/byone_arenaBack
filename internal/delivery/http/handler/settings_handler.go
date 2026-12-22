@@ -2,6 +2,7 @@ package handler
 
 import (
 	"fmt"
+	"strconv"
 
 	"byone-arena/pkg/audit"
 	"byone-arena/pkg/response"
@@ -215,6 +216,74 @@ func (h *SettingsHandler) UpdateStickPrice(c *fiber.Ctx) error {
 	return response.OK(c, "Harga tambah stik diupdate", fiber.Map{
 		"stickPrice":   stored,
 		"stickEnabled": enabled,
+	})
+}
+
+// GetSetupGrace godoc
+// @Summary      Ambil pengaturan toleransi waktu awal sesi
+// @Description  Toleransi waktu persiapan konsol di awal sesi (0-5 menit) dan status aktifnya.
+// @Tags         Pengaturan
+// @Produce      json
+// @Security     BearerAuth
+// @Success      200  {object}  response.Response
+// @Router       /api/v1/settings/setup-grace [get]
+func (h *SettingsHandler) GetSetupGrace(c *fiber.Ctx) error {
+	enabled := true
+	minutes := 2
+	if v, err := h.appSettingValue(c, "setup_grace_enabled"); err == nil && v != "" {
+		enabled = v == "true" || v == "1"
+	}
+	if v, err := h.appSettingValue(c, "setup_grace_minutes"); err == nil && v != "" {
+		if n, convErr := strconv.Atoi(v); convErr == nil {
+			minutes = n
+		}
+	}
+	if minutes < 0 {
+		minutes = 0
+	}
+	if minutes > 5 {
+		minutes = 5
+	}
+	return response.OK(c, "Pengaturan toleransi awal sesi", fiber.Map{
+		"enabled": enabled,
+		"minutes": minutes,
+	})
+}
+
+// UpdateSetupGrace godoc
+// @Summary      Ubah toleransi waktu awal sesi
+// @Description  Aktif/nonaktifkan dan atur durasi toleransi awal sesi (maksimal 5 menit).
+// @Tags         Pengaturan
+// @Accept       json
+// @Produce      json
+// @Security     BearerAuth
+// @Param        body  body  object  true  "{\"enabled\": true, \"minutes\": 2}"
+// @Success      200   {object}  response.Response
+// @Router       /api/v1/settings/setup-grace [put]
+func (h *SettingsHandler) UpdateSetupGrace(c *fiber.Ctx) error {
+	var req struct {
+		Enabled bool `json:"enabled"`
+		Minutes int  `json:"minutes" validate:"gte=0,lte=5"`
+	}
+	if err := c.BodyParser(&req); err != nil {
+		return response.BadRequest(c, "Format request tidak valid")
+	}
+	if err := h.validator.ValidateStruct(&req); err != nil {
+		return response.BadRequest(c, validator.FormatError(err))
+	}
+	if err := h.setAppSetting(c, "setup_grace_enabled", fmt.Sprintf("%t", req.Enabled)); err != nil {
+		return response.InternalServerError(c, "Gagal menyimpan pengaturan toleransi")
+	}
+	if err := h.setAppSetting(c, "setup_grace_minutes", strconv.Itoa(req.Minutes)); err != nil {
+		return response.InternalServerError(c, "Gagal menyimpan durasi toleransi")
+	}
+	audit.Log(h.db, c, "settings.setup_grace", "setting", nil, map[string]any{
+		"enabled": req.Enabled,
+		"minutes": req.Minutes,
+	})
+	return response.OK(c, "Pengaturan toleransi awal sesi disimpan", fiber.Map{
+		"enabled": req.Enabled,
+		"minutes": req.Minutes,
 	})
 }
 

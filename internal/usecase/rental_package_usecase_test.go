@@ -39,6 +39,10 @@ type graceFakeSessionRepo struct {
 	setupCalled bool
 }
 
+func (f *graceFakeSessionRepo) GetSetupGrace(context.Context) (bool, int, error) {
+	return true, SetupGraceMinutes, nil
+}
+
 func (f *graceFakeSessionRepo) AddSetupGrace(_ context.Context, _ uuid.UUID, minutes int) (*entity.Session, error) {
 	f.setupCalled = true
 	s := f.getSession()

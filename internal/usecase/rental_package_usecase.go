@@ -148,9 +148,12 @@ func (uc *rentalPackageUseCase) StartWithPackage(ctx context.Context, req *Start
 		return nil, err
 	}
 
-	// Waktu persiapan konsol gratis, sama seperti sesi per jam.
-	if updated, graceErr := uc.sessionRepo.AddSetupGrace(ctx, session.ID, SetupGraceMinutes); graceErr == nil && updated != nil {
-		session = updated
+	// Waktu persiapan konsol gratis, sama seperti sesi per jam. Bisa
+	// dimatikan/diatur admin lewat pengaturan toleransi awal sesi.
+	if enabled, minutes, cfgErr := uc.sessionRepo.GetSetupGrace(ctx); cfgErr == nil && enabled && minutes > 0 {
+		if updated, graceErr := uc.sessionRepo.AddSetupGrace(ctx, session.ID, minutes); graceErr == nil && updated != nil {
+			session = updated
+		}
 	}
 	return &StartSessionResponse{Session: session, Payment: payment}, nil
 }

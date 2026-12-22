@@ -141,10 +141,12 @@ func (uc *sessionUseCase) StartSession(ctx context.Context, req *StartSessionReq
 	// Beri waktu persiapan konsol di AWAL sesi: start_time dan end_scheduled_at
 	// sama-sama digeser, sehingga jam sesi baru berjalan setelah setup selesai.
 	// Menit berbayar & harga tetap, dan tidak ada notifikasi khusus untuk ini.
-	if updated, graceErr := uc.sessionRepo.AddSetupGrace(ctx, session.ID, SetupGraceMinutes); graceErr == nil && updated != nil {
-		session = updated
-	} else {
-		session.Console = console
+	// Durasi toleransi dapat diatur admin (0-5 menit) atau dimatikan.
+	session.Console = console
+	if enabled, minutes, cfgErr := uc.sessionRepo.GetSetupGrace(ctx); cfgErr == nil && enabled && minutes > 0 {
+		if updated, graceErr := uc.sessionRepo.AddSetupGrace(ctx, session.ID, minutes); graceErr == nil && updated != nil {
+			session = updated
+		}
 	}
 	return &StartSessionResponse{Session: session, Payment: payment}, nil
 }
