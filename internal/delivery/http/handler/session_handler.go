@@ -1248,3 +1248,53 @@ func (h *SessionHandler) Extend(c *fiber.Ctx) error {
 		},
 	})
 }
+
+// ResolveInterrupted godoc
+// @Summary      Selesaikan/Batalkan sesi yang waktunya disimpan
+// @Description  Kasir/admin dapat menandai sesi interrupted sebagai selesai atau membatalkannya, untuk Umum maupun Member.
+// @Tags         Sesi Rental
+// @Accept       json
+// @Produce      json
+// @Security     BearerAuth
+// @Param        id    path  string  true  "Session ID (UUID)"
+// @Param        body  body  object  true  "{\"action\":\"complete|cancel\"}"
+// @Success      200   {object}  response.Response
+// @Router       /api/v1/sessions/{id}/resolve-interrupted [post]
+func (h *SessionHandler) ResolveInterrupted(c *fiber.Ctx) error {
+	id, err := uuid.Parse(c.Params("id"))
+	if err != nil {
+		return response.BadRequest(c, "Format ID tidak valid")
+	}
+	var body struct {
+		Action string `json:"action"`
+	}
+	if err := c.BodyParser(&body); err != nil {
+		return response.BadRequest(c, "Format request tidak valid")
+	}
+	action := strings.ToLower(strings.TrimSpace(body.Action))
+	if action != "complete" && action != "cancel" {
+		return response.BadRequest(c, "Aksi harus complete atau cancel")
+	}
+	var res struct {
+		SessionID        uuid.UUID `gorm:"column:session_id"`
+		SessionStatus    string    `gorm:"column:session_status"`
+		RemainingMinutes int       `gorm:"column:remaining_minutes"`
+		Message          string    `gorm:"column:message"`
+	}
+	if err := h.db.WithContext(c.Context()).Raw(
+		"SELECT * FROM "+spname.Ident("ResolveInterruptedSession")+"(?::uuid, ?::text)",
+		id, action,
+	).Scan(&res).Error; err != nil {
+		return response.BadRequest(c, err.Error())
+	}
+	audit.Log(h.db, c, "session.resolve_interrupted", "session", &id, map[string]any{
+		"action": action,
+		"status": res.SessionStatus,
+	})
+	return response.OK(c, res.Message, fiber.Map{
+		"sessionId":        res.SessionID,
+		"status":           res.SessionStatus,
+		"remainingMinutes": res.RemainingMinutes,
+		"message":          res.Message,
+	})
+}

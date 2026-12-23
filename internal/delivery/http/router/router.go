@@ -390,13 +390,14 @@ func Setup(app *fiber.App, h *Handlers, cfg *config.Config, db *gorm.DB) {
 	sessions.Post("/start", middleware.RequireWrite("rental"), h.Session.Start)
 	sessions.Patch("/:id/end", middleware.RequireWrite("rental"), h.Session.End)
 	sessions.Patch("/:id/cancel", middleware.RequireWrite("rental"), h.Session.Cancel)
-	sessions.Post("/:id/save-time", middleware.RequireWrite("rental"), h.Session.SaveTime)               // simpan sisa waktu non-member (24 jam)
-	sessions.Post("/:id/notify-remaining", middleware.RequireWrite("rental"), h.Session.NotifyRemaining) // kirim notifikasi sisa waktu ke TV
-	sessions.Post("/:id/change-duration", middleware.RequireWrite("rental"), h.Session.ChangeDuration)   // ubah durasi/tagihan sesi belum dibayar
-	sessions.Post("/:id/sticks", middleware.RequireWrite("rental"), h.Session.AddStick)                  // tambah stik/controller pada sesi aktif
-	sessions.Post("/:id/extend", middleware.RequireWrite("rental"), h.Session.Extend)                    // tambah waktu sewa
-	sessions.Post("/:id/recover", middleware.RequireWrite("rental"), h.Session.Recover)                  // pulihkan sesi terputus (listrik/offline) — admin & kasir
-	sessions.Post("/:id/promo-bonus", middleware.RequireWrite("rental"), h.Promo.ApplyToSession)         // pakai bonus waktu promo
+	sessions.Post("/:id/save-time", middleware.RequireWrite("rental"), h.Session.SaveTime)                     // simpan sisa waktu non-member (24 jam)
+	sessions.Post("/:id/notify-remaining", middleware.RequireWrite("rental"), h.Session.NotifyRemaining)       // kirim notifikasi sisa waktu ke TV
+	sessions.Post("/:id/change-duration", middleware.RequireWrite("rental"), h.Session.ChangeDuration)         // ubah durasi/tagihan sesi belum dibayar
+	sessions.Post("/:id/sticks", middleware.RequireWrite("rental"), h.Session.AddStick)                        // tambah stik/controller pada sesi aktif
+	sessions.Post("/:id/extend", middleware.RequireWrite("rental"), h.Session.Extend)                          // tambah waktu sewa
+	sessions.Post("/:id/recover", middleware.RequireWrite("rental"), h.Session.Recover)                        // pulihkan sesi terputus (listrik/offline) — admin & kasir
+	sessions.Post("/:id/resolve-interrupted", middleware.RequireWrite("rental"), h.Session.ResolveInterrupted) // selesaikan/batalkan waktu tersimpan
+	sessions.Post("/:id/promo-bonus", middleware.RequireWrite("rental"), h.Promo.ApplyToSession)               // pakai bonus waktu promo
 	sessions.Get("/:session_id/payment", h.Payment.GetBySession)
 	sessions.Get("/:session_id/payments", h.Payment.GetAllBySession)                                                           // SEMUA payment sesi (base + tiap extend) + ringkasan total
 	sessions.Post("/:session_id/payments/confirm-pending", middleware.RequireWrite("rental"), h.Payment.ConfirmSessionPending) // lunasi semua payment pending sesi ini sekaligus + hitung kembalian gabungan
