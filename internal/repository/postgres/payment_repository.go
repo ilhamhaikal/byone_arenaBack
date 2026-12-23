@@ -297,7 +297,7 @@ func (r *paymentRepository) FindRentalTransactionHistory(ctx context.Context, da
 	query := `
 WITH paid AS (
     SELECT p.*,
-           COALESCE(p.paid_at, p.created_at)::date AS trx_date,
+           p.created_at::date AS trx_date,
            ROW_NUMBER() OVER (PARTITION BY p.session_id ORDER BY p.created_at, p.id) AS payment_seq
       FROM payments p
      WHERE p.payment_status = 'paid'
