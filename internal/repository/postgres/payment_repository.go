@@ -288,22 +288,34 @@ func (r *paymentRepository) GetPaymentMethodSummary(ctx context.Context, startDa
 	return out, nil
 }
 
-// FindRentalTransactionHistory mengembalikan satu baris per pembayaran rental
-// yang sudah lunas. Dipakai halaman Riwayat agar jumlah baris sama dengan
-// jumlah transaksi (perpanjangan/pelunasan tidak digabung ke sesi).
+// FindRentalTransactionHistory mengembalikan riwayat per sesi + tanggal
+// transaksi. Pembayaran dalam sesi yang sama pada tanggal yang sama digabung
+// menjadi satu baris (total), sedangkan pembayaran pada tanggal berbeda tetap
+// terpisah agar audit tidak membingungkan.
 func (r *paymentRepository) FindRentalTransactionHistory(ctx context.Context, date string) ([]*entity.RentalTransactionRow, error) {
 	var rows []*entity.RentalTransactionRow
 	query := `
-SELECT p.id AS payment_id,
+WITH paid AS (
+    SELECT p.*,
+           COALESCE(p.paid_at, p.created_at)::date AS trx_date,
+           ROW_NUMBER() OVER (PARTITION BY p.session_id ORDER BY p.created_at, p.id) AS payment_seq
+      FROM payments p
+     WHERE p.payment_status = 'paid'
+       AND p.session_id IS NOT NULL
+)
+SELECT MIN(p.id::text)::uuid AS payment_id,
        p.session_id,
-       p.paid_at,
-       p.amount,
-       p.discount_amount,
-       p.auto_discount_amount,
-       p.total_payment,
-       p.payment_method,
-       p.payment_kind,
-       COALESCE(p.notes, '') AS notes,
+       MAX(p.paid_at) AS paid_at,
+       MIN(p.created_at) AS created_at,
+       SUM(p.amount) AS amount,
+       SUM(p.discount_amount) AS discount_amount,
+       SUM(p.auto_discount_amount) AS auto_discount_amount,
+       SUM(p.total_payment) AS total_payment,
+       CASE WHEN COUNT(DISTINCT p.payment_method) > 1 THEN 'mixed'
+            ELSE MIN(p.payment_method) END AS payment_method,
+       CASE WHEN BOOL_OR(p.payment_kind = 'extension' OR p.payment_seq > 1)
+            THEN 'extension' ELSE 'rental' END AS payment_kind,
+       COALESCE(STRING_AGG(NULLIF(p.notes, ''), ' | '), '') AS notes,
        c.name AS console_name,
        c.console_type,
        COALESCE(cust.name, 'Umum') AS customer_name,
@@ -311,20 +323,24 @@ SELECT p.id AS payment_id,
        s.start_time,
        s.end_time,
        s.booked_duration_minutes,
-       ROW_NUMBER() OVER (PARTITION BY p.session_id ORDER BY p.created_at, p.id) AS payment_seq,
-       ROW_NUMBER() OVER (ORDER BY p.paid_at ASC NULLS LAST, p.created_at, p.id) AS transaction_no
-  FROM payments p
+       (SELECT COALESCE(SUM(p2.total_payment), 0)
+          FROM payments p2
+         WHERE p2.session_id = p.session_id
+           AND p2.payment_status <> 'refunded') AS session_total,
+       MAX(p.payment_seq) AS payment_seq,
+       ROW_NUMBER() OVER (ORDER BY p.trx_date, MIN(p.created_at)) AS transaction_no
+  FROM paid p
   JOIN sessions s ON s.id = p.session_id
   JOIN consoles c ON c.id = s.console_id
   LEFT JOIN customers cust ON cust.id = s.customer_id
- WHERE p.payment_status = 'paid'
-   AND p.session_id IS NOT NULL`
+ GROUP BY p.session_id, p.trx_date, c.name, c.console_type, s.status,
+          s.start_time, s.end_time, s.booked_duration_minutes, cust.name`
 	args := []any{}
 	if date != "" {
-		query += ` AND p.paid_at::date = ?::date`
+		query += ` HAVING p.trx_date = ?::date`
 		args = append(args, date)
 	}
-	query += ` ORDER BY p.paid_at DESC NULLS LAST, p.created_at DESC`
+	query += ` ORDER BY p.trx_date DESC, MAX(p.paid_at) DESC NULLS LAST, p.session_id`
 	if err := r.db.WithContext(ctx).Raw(query, args...).Scan(&rows).Error; err != nil {
 		return nil, err
 	}

@@ -68,9 +68,13 @@ func (Payment) TableName() string { return "payments" }
 // halaman Riwayat. Satu sesi dapat menghasilkan beberapa baris (pembayaran
 // awal, perpanjangan, pelunasan, koreksi, dan sebagainya).
 type RentalTransactionRow struct {
-	PaymentID             uuid.UUID  `json:"paymentId"             gorm:"column:payment_id"`
-	SessionID             uuid.UUID  `json:"sessionId"             gorm:"column:session_id"`
-	PaidAt                *time.Time `json:"paidAt"                gorm:"column:paid_at"`
+	PaymentID uuid.UUID  `json:"paymentId"             gorm:"column:payment_id"`
+	SessionID uuid.UUID  `json:"sessionId"             gorm:"column:session_id"`
+	PaidAt    *time.Time `json:"paidAt"                gorm:"column:paid_at"`
+	CreatedAt time.Time  `json:"createdAt"             gorm:"column:created_at"`
+	// SessionTotal = total seluruh pembayaran sesi (paid+pending, bukan
+	// refunded). Dipakai halaman Riwayat agar invoice menampilkan total sesi.
+	SessionTotal          float64    `json:"sessionTotal"          gorm:"column:session_total"`
 	Amount                float64    `json:"amount"                gorm:"column:amount"`
 	DiscountAmount        float64    `json:"discountAmount"        gorm:"column:discount_amount"`
 	AutoDiscountAmount    float64    `json:"autoDiscountAmount"    gorm:"column:auto_discount_amount"`

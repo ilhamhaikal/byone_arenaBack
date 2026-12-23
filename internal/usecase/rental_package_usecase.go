@@ -148,12 +148,7 @@ func (uc *rentalPackageUseCase) StartWithPackage(ctx context.Context, req *Start
 		return nil, err
 	}
 
-	// Waktu persiapan konsol gratis, sama seperti sesi per jam. Bisa
-	// dimatikan/diatur admin lewat pengaturan toleransi awal sesi.
-	if enabled, minutes, cfgErr := uc.sessionRepo.GetSetupGrace(ctx); cfgErr == nil && enabled && minutes > 0 {
-		if updated, graceErr := uc.sessionRepo.AddSetupGrace(ctx, session.ID, minutes); graceErr == nil && updated != nil {
-			session = updated
-		}
-	}
+	// Sesi paket memakai jendela waktu tetap (mis. 21:00-06:00); toleransi
+	// awal sesi tidak menggeser jadwal paket.
 	return &StartSessionResponse{Session: session, Payment: payment}, nil
 }

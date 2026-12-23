@@ -76,6 +76,9 @@ type CreateConsoleRequest struct {
 	// Contoh: jam pertama 9000/jam, jam berikutnya 8000/jam
 	PricingTiers entity.PricingTierList `json:"pricingTiers"  example:"[{\"startMinute\":0,\"endMinute\":60,\"price\":9000},{\"startMinute\":60,\"endMinute\":null,\"price\":8000}]"`
 	Description  string                 `json:"description"       example:"TV 43 inch ruang A"`
+	// SetupGraceMode: inherit|enabled|disabled (kosong = inherit).
+	SetupGraceMode    string `json:"setupGraceMode" validate:"omitempty,oneof=inherit enabled disabled"`
+	SetupGraceMinutes int    `json:"setupGraceMinutes" validate:"omitempty,gte=0,lte=5"`
 }
 
 // UpdateConsoleRequest payload untuk memperbarui data konsol
@@ -92,6 +95,9 @@ type UpdateConsoleRequest struct {
 	IncludedSticks *int                    `json:"includedSticks"  validate:"omitempty,gte=0" example:"2"`
 	PricingTiers   *entity.PricingTierList `json:"pricingTiers"  example:"[{\"startMinute\":0,\"endMinute\":60,\"price\":9000},{\"startMinute\":60,\"endMinute\":null,\"price\":8000}]"`
 	Description    string                  `json:"description"`
+	// SetupGraceMode: inherit|enabled|disabled (kosong = jangan ubah).
+	SetupGraceMode    string `json:"setupGraceMode" validate:"omitempty,oneof=inherit enabled disabled"`
+	SetupGraceMinutes int    `json:"setupGraceMinutes" validate:"omitempty,gte=0,lte=5"`
 }
 
 func (uc *consoleUseCase) GetAllConsoles(ctx context.Context) ([]*entity.Console, error) {
@@ -163,6 +169,28 @@ func (uc *consoleUseCase) GetConsoleOverview(ctx context.Context) ([]*ConsoleOve
 	return items, nil
 }
 
+func applySetupGraceOverride(console *entity.Console, mode string, minutes int) {
+	switch mode {
+	case "inherit":
+		console.SetupGraceEnabled = nil
+		console.SetupGraceMinutes = nil
+	case "enabled":
+		enabled := true
+		if minutes < 0 {
+			minutes = 0
+		}
+		if minutes > 5 {
+			minutes = 5
+		}
+		console.SetupGraceEnabled = &enabled
+		console.SetupGraceMinutes = &minutes
+	case "disabled":
+		enabled := false
+		console.SetupGraceEnabled = &enabled
+		console.SetupGraceMinutes = nil
+	}
+}
+
 func (uc *consoleUseCase) CreateConsole(ctx context.Context, req *CreateConsoleRequest) (*entity.Console, error) {
 	if err := req.PricingTiers.Validate(); err != nil {
 		return nil, err
@@ -189,6 +217,10 @@ func (uc *consoleUseCase) CreateConsole(ctx context.Context, req *CreateConsoleR
 	if req.IncludedSticks > 0 {
 		console.IncludedSticks = req.IncludedSticks
 	}
+	if req.SetupGraceMode == "" {
+		req.SetupGraceMode = "inherit"
+	}
+	applySetupGraceOverride(console, req.SetupGraceMode, req.SetupGraceMinutes)
 
 	if err := uc.consoleRepo.Create(ctx, console); err != nil {
 		return nil, err
@@ -243,6 +275,9 @@ func (uc *consoleUseCase) UpdateConsole(ctx context.Context, id uuid.UUID, req *
 	}
 	if req.Description != "" {
 		console.Description = req.Description
+	}
+	if req.SetupGraceMode != "" {
+		applySetupGraceOverride(console, req.SetupGraceMode, req.SetupGraceMinutes)
 	}
 	console.UpdatedAt = time.Now()
 

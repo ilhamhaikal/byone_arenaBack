@@ -56,6 +56,10 @@ type Console struct {
 	DailyPrice   float64 `json:"dailyPrice"             gorm:"not null;default:0;type:numeric(10,2)"`
 	// IncludedSticks = jumlah stik/controller yang sudah termasuk dalam sewa.
 	IncludedSticks int `json:"includedSticks" gorm:"not null;default:2"`
+	// SetupGraceEnabled / SetupGraceMinutes = override toleransi awal sesi
+	// khusus konsol ini. NULL = ikuti pengaturan global.
+	SetupGraceEnabled *bool `json:"setupGraceEnabled,omitempty" gorm:"column:setup_grace_enabled"`
+	SetupGraceMinutes *int  `json:"setupGraceMinutes,omitempty" gorm:"column:setup_grace_minutes"`
 	// PricingTiers — tarif bertingkat (JSONB). Kosong/null = pakai pricePerHour flat.
 	// Format: [{"startMinute":0,"endMinute":60,"price":9000},{"startMinute":60,"endMinute":null,"price":8000}]
 	// startMinute: menit mulai tier (inklusif). endMinute: menit akhir (eksklusif), null=unlimited.

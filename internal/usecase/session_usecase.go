@@ -143,7 +143,7 @@ func (uc *sessionUseCase) StartSession(ctx context.Context, req *StartSessionReq
 	// Menit berbayar & harga tetap, dan tidak ada notifikasi khusus untuk ini.
 	// Durasi toleransi dapat diatur admin (0-5 menit) atau dimatikan.
 	session.Console = console
-	if enabled, minutes, cfgErr := uc.sessionRepo.GetSetupGrace(ctx); cfgErr == nil && enabled && minutes > 0 {
+	if enabled, minutes, cfgErr := uc.sessionRepo.GetSetupGrace(ctx, req.ConsoleID); cfgErr == nil && enabled && minutes > 0 {
 		if updated, graceErr := uc.sessionRepo.AddSetupGrace(ctx, session.ID, minutes); graceErr == nil && updated != nil {
 			session = updated
 		}

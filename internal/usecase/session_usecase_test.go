@@ -34,7 +34,7 @@ func (f *fakeSessionRepo) CreateWithPayment(
 	return &entity.Payment{}, nil
 }
 
-func (f *fakeSessionRepo) GetSetupGrace(context.Context) (bool, int, error) {
+func (f *fakeSessionRepo) GetSetupGrace(context.Context, uuid.UUID) (bool, int, error) {
 	return true, SetupGraceMinutes, nil
 }
 

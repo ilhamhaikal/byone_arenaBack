@@ -250,10 +250,10 @@ func (r *sessionRepository) CreateWithPayment(ctx context.Context, session *enti
 	return payment, nil
 }
 
-// GetSetupGrace membaca pengaturan toleransi awal sesi dari app_settings.
-// Default: aktif, 2 menit. Nilai dibatasi 0..5 menit.
-func (r *sessionRepository) GetSetupGrace(ctx context.Context) (bool, int, error) {
-	read := func(key string) string {
+// GetSetupGrace membaca toleransi awal sesi. Override per konsol dipakai
+// jika diisi; jika kedua kolom NULL, pakai pengaturan global.
+func (r *sessionRepository) GetSetupGrace(ctx context.Context, consoleID uuid.UUID) (bool, int, error) {
+	readGlobal := func(key string) string {
 		var row struct {
 			Value string `gorm:"column:value"`
 		}
@@ -264,23 +264,56 @@ func (r *sessionRepository) GetSetupGrace(ctx context.Context) (bool, int, error
 		}
 		return strings.TrimSpace(row.Value)
 	}
-	enabled := true
-	if v := read("setup_grace_enabled"); v != "" {
-		enabled = v == "true" || v == "1"
+	globalEnabled := true
+	if v := readGlobal("setup_grace_enabled"); v != "" {
+		globalEnabled = v == "true" || v == "1"
 	}
-	minutes := 2
-	if v := read("setup_grace_minutes"); v != "" {
+	globalMinutes := 2
+	if v := readGlobal("setup_grace_minutes"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil {
-			minutes = n
+			globalMinutes = n
 		}
 	}
-	if minutes < 0 {
-		minutes = 0
+	if globalMinutes < 0 {
+		globalMinutes = 0
 	}
-	if minutes > 5 {
-		minutes = 5
+	if globalMinutes > 5 {
+		globalMinutes = 5
 	}
-	return enabled, minutes, nil
+
+	if consoleID == uuid.Nil {
+		return globalEnabled, globalMinutes, nil
+	}
+	var override struct {
+		Enabled *bool `gorm:"column:setup_grace_enabled"`
+		Minutes *int  `gorm:"column:setup_grace_minutes"`
+	}
+	if err := r.db.WithContext(ctx).Model(&entity.Console{}).
+		Select("setup_grace_enabled, setup_grace_minutes").
+		Where("id = ?", consoleID).Scan(&override).Error; err == nil {
+		if override.Enabled == nil && override.Minutes == nil {
+			return globalEnabled, globalMinutes, nil
+		}
+		enabled := true
+		if override.Enabled != nil {
+			enabled = *override.Enabled
+		}
+		minutes := 2
+		if override.Minutes != nil {
+			minutes = *override.Minutes
+		}
+		if !enabled {
+			return false, 0, nil
+		}
+		if minutes < 0 {
+			minutes = 0
+		}
+		if minutes > 5 {
+			minutes = 5
+		}
+		return true, minutes, nil
+	}
+	return globalEnabled, globalMinutes, nil
 }
 
 // AddSetupGrace menggeser waktu MULAI sesi (dan jadwal selesainya) sebesar

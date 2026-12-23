@@ -39,7 +39,7 @@ type graceFakeSessionRepo struct {
 	setupCalled bool
 }
 
-func (f *graceFakeSessionRepo) GetSetupGrace(context.Context) (bool, int, error) {
+func (f *graceFakeSessionRepo) GetSetupGrace(context.Context, uuid.UUID) (bool, int, error) {
 	return true, SetupGraceMinutes, nil
 }
 
@@ -50,7 +50,7 @@ func (f *graceFakeSessionRepo) AddSetupGrace(_ context.Context, _ uuid.UUID, min
 	return s, nil
 }
 
-func TestStartPackageAppliesSetupGraceAtStart(t *testing.T) {
+func TestStartPackageKeepsConfiguredWindow(t *testing.T) {
 	packageRepo := &fakeRentalPackageRepo{}
 	sessionRepo := &graceFakeSessionRepo{
 		getSession: func() *entity.Session { return packageRepo.session },
@@ -65,20 +65,15 @@ func TestStartPackageAppliesSetupGraceAtStart(t *testing.T) {
 	if err != nil {
 		t.Fatalf("StartWithPackage error: %v", err)
 	}
-	if !sessionRepo.setupCalled {
-		t.Fatal("AddSetupGrace tidak dipanggil untuk sesi paket")
+	if sessionRepo.setupCalled {
+		t.Fatal("AddSetupGrace tidak boleh menggeser jendela paket")
 	}
-
-	wantStart := packageStart.Add(SetupGraceMinutes * time.Minute)
-	wantEnd := packageStart.Add((120 + SetupGraceMinutes) * time.Minute)
-	if !res.Session.StartTime.Equal(wantStart) {
-		t.Fatalf("start_time = %v, want %v", res.Session.StartTime, wantStart)
+	if !res.Session.StartTime.Equal(packageStart) {
+		t.Fatalf("start_time = %v, want %v", res.Session.StartTime, packageStart)
 	}
+	wantEnd := packageStart.Add(120 * time.Minute)
 	if res.Session.EndScheduledAt == nil || !res.Session.EndScheduledAt.Equal(wantEnd) {
 		t.Fatalf("end_scheduled_at = %v, want %v", res.Session.EndScheduledAt, wantEnd)
-	}
-	if got := res.Session.EndScheduledAt.Sub(res.Session.StartTime); got != 120*time.Minute {
-		t.Fatalf("durasi paket berubah: got %v, want 120m", got)
 	}
 }
 
