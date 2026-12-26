@@ -15,13 +15,14 @@ satu. Setelah baseline, `byone-migrate.exe` tetap memeriksa folder
 > Folder ini **tidak di-commit ke GitHub** dan hanya disertakan di paket
 > installer. Jangan mengedit database client secara manual.
 
-## Cakupan saat ini (v1.1.2)
+## Cakupan saat ini (v1.1.15)
 
-- Setara dengan `migrations/000001` sampai `000061`, `000065`, `000066`, `000067`, `000068`, `000069`, dan `000070`.
+- Setara dengan `migrations/000001` sampai `000111`.
 - `000062`–`000064` sudah dihapus pada refactor lisensi dan tidak dipakai lagi.
-- Berisi function `byoneUpdateLicenseToken` (dari `000065`), hitungan unit konsol (dari `000066`),
-  tabel setoran tunai `cash_deposits`/`cash_deposit_items` (dari `000067`), kolom penerima kas dan tabel serah terima piutang `receivable_handovers` (dari `000068`), seluruh function setoran/piutang/laporan setoran (dari `000069`), serta opsi bayar di awal/bayar nanti pada sesi rental (dari `000070`).
-- Record migrasi di tabel `migrations`: 67 baris (000001–000061 + 000065 + 000066 + 000067 + 000068 + 000069 + 000070).
+- Baseline diregenerasi 27 Desember 2026 dan sudah memuat seluruh function/table sampai `000111`,
+  termasuk target pemulihan sesi, koreksi poin member, pembatalan sesi dengan tagihan pending,
+  konfirmasi pembayaran sesi cancelled, serta laporan/grafik berbasis tanggal transaksi.
+- Record migrasi di tabel `migrations`: 108 baris (000001–000111, tanpa 000062–000064).
 
 ## Kapan baseline harus diperbarui
 
@@ -48,8 +49,11 @@ migration:
 
 ```bash
 createdb byone_baseline_tmp
+psql -d byone_baseline_tmp -c "CREATE TABLE migrations (version varchar(20) PRIMARY KEY, filename varchar(255) NOT NULL);"
 for f in $(ls migrations/*.up.sql | sort); do
   sed 's/__SP__/byone/g' "$f" | psql -v ON_ERROR_STOP=1 -d byone_baseline_tmp -f -
+  v=$(basename "$f" | cut -d_ -f1)
+  psql -d byone_baseline_tmp -c "INSERT INTO migrations(version,filename) VALUES ('$v','$(basename "$f")') ON CONFLICT DO NOTHING;"
 done
 ```
 
@@ -81,6 +85,25 @@ psql -d cek_base -f migrations_baseline/02_procedures.sql
 Perbedaan teks constraint `CHECK` seperti `ANY (ARRAY[...])` vs `IN (...)`
 adalah perbedaan deparse PostgreSQL yang **semantically sama**; script
 verifikasi sengaja mengabaikan perbedaan kosmetik ini.
+
+## Alur pengembangan (wajib)
+
+Sebelum mengerjakan fix:
+
+1. **Backup production → restore ke development** dengan script:
+   ```bash
+   sudo ./scripts/sync_prod_to_dev.sh
+   ```
+   Script membuat dump di `/opt/byone-arena/backups`, menghapus/membuat ulang
+   database `byone_arena`, lalu me-restore data production ke development.
+2. Hentikan dev API sebelum restore, lalu jalankan/restart dev API setelahnya.
+3. Kerjakan fix dan migration **di development** terlebih dahulu, uji di sana.
+4. Setiap perubahan database wajib berupa file migration baru.
+5. Setelah migration berubah, regenerasi baseline dan jalankan
+   `PGUSER=postgres ./scripts/verify_baseline.sh` sampai lulus.
+6. Build aplikasi admin satu kali setelah fix stabil, uji di folder uji,
+   baru promosikan ke production. Update aplikasi TV hanya jika memang
+   perbaikannya ada di sisi client TV.
 
 ## Checklist rilis
 
