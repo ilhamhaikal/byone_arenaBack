@@ -681,7 +681,7 @@ func (h *SessionHandler) RecoveryTargets(c *fiber.Ctx) error {
 		return response.BadRequest(c, "Format ID tidak valid")
 	}
 
-	var consoles []entity.Console
+	consoles := make([]entity.Console, 0)
 	if err := h.db.WithContext(c.Context()).Raw(
 		"SELECT * FROM "+spname.Ident("RecoveryTargets")+"(?::uuid)", id,
 	).Scan(&consoles).Error; err != nil {
@@ -1047,7 +1047,7 @@ func (h *SessionHandler) MoveTargets(c *fiber.Ctx) error {
 		return response.BadRequest(c, "Format ID tidak valid")
 	}
 
-	var consoles []entity.Console
+	consoles := make([]entity.Console, 0)
 	if err := h.db.WithContext(c.Context()).Raw(
 		"SELECT * FROM "+spname.Ident("SessionMoveTargets")+"(?::uuid)", id,
 	).Scan(&consoles).Error; err != nil {
