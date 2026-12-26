@@ -636,7 +636,20 @@ func (h *SessionHandler) Cancel(c *fiber.Ctx) error {
 		return response.BadRequest(c, "Format ID tidak valid")
 	}
 
-	if err := h.sessionUC.CancelSession(c.Context(), id); err != nil {
+	var body struct {
+		WriteOff *bool `json:"writeOff"`
+	}
+	if len(c.Body()) > 0 {
+		if err := c.BodyParser(&body); err != nil {
+			return response.BadRequest(c, "Format request tidak valid")
+		}
+	}
+	writeOff := true
+	if body.WriteOff != nil {
+		writeOff = *body.WriteOff
+	}
+
+	if err := h.sessionUC.CancelSession(c.Context(), id, writeOff); err != nil {
 		if strings.Contains(err.Error(), "SESSION_ALREADY_PAID") {
 			return response.BadRequest(c,
 				"Sesi sudah memiliki pembayaran lunas. Lakukan refund terlebih dahulu.")
@@ -649,7 +662,13 @@ func (h *SessionHandler) Cancel(c *fiber.Ctx) error {
 			"SELECT "+spname.Ident("SetSessionCancelledBy")+"(?::uuid, ?::uuid)", id, *uid)
 	}
 	audit.Log(h.db, c, "session.cancel", "session", &id, map[string]any{
-		"note": "dibatalkan tanpa tagihan",
+		"writeOff": writeOff,
+		"note": func() string {
+			if writeOff {
+				return "dibatalkan tanpa tagihan"
+			}
+			return "dibatalkan, tagihan pending dipertahankan"
+		}(),
 	})
 
 	var consoleRow struct {
@@ -663,7 +682,11 @@ func (h *SessionHandler) Cancel(c *fiber.Ctx) error {
 
 	h.hub.BroadcastSessionCancelled(id, consoleRow.ConsoleID)
 
-	return response.OK(c, "Sesi rental berhasil dibatalkan", nil)
+	message := "Sesi rental berhasil dibatalkan; tagihan pending tetap tercatat"
+	if writeOff {
+		message = "Sesi rental berhasil dibatalkan tanpa tagihan"
+	}
+	return response.OK(c, message, nil)
 }
 
 // RecoveryTargets godoc

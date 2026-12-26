@@ -18,7 +18,7 @@ type SessionUseCase interface {
 	GetActiveSessions(ctx context.Context) ([]*entity.Session, error)
 	StartSession(ctx context.Context, req *StartSessionRequest) (*StartSessionResponse, error)
 	EndSession(ctx context.Context, id uuid.UUID) (*entity.Session, error)
-	CancelSession(ctx context.Context, id uuid.UUID) error
+	CancelSession(ctx context.Context, id uuid.UUID, writeOff bool) error
 }
 
 // SetupGraceMinutes adalah waktu persiapan konsol yang diberikan gratis di
@@ -184,7 +184,7 @@ func (uc *sessionUseCase) EndSession(ctx context.Context, id uuid.UUID) (*entity
 	return session, nil
 }
 
-func (uc *sessionUseCase) CancelSession(ctx context.Context, id uuid.UUID) error {
+func (uc *sessionUseCase) CancelSession(ctx context.Context, id uuid.UUID, writeOff bool) error {
 	session, err := uc.sessionRepo.FindByID(ctx, id)
 	if err != nil {
 		return err
@@ -197,5 +197,5 @@ func (uc *sessionUseCase) CancelSession(ctx context.Context, id uuid.UUID) error
 	}
 
 	// CancelSession SP + reset konsol dijalankan atomik oleh repository.
-	return uc.sessionRepo.UpdateStatus(ctx, id, entity.SessionStatusCancelled)
+	return uc.sessionRepo.Cancel(ctx, id, writeOff)
 }

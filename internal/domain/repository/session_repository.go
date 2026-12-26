@@ -28,5 +28,8 @@ type SessionRepository interface {
 	GetSetupGrace(ctx context.Context, consoleID uuid.UUID) (bool, int, error)
 	Update(ctx context.Context, session *entity.Session) error
 	UpdateStatus(ctx context.Context, id uuid.UUID, status entity.SessionStatus) error
+	// Cancel membatalkan sesi. writeOff=false mempertahankan tagihan pending
+	// sebagai piutang; writeOff=true menghapus tagihan (perilaku lama).
+	Cancel(ctx context.Context, id uuid.UUID, writeOff bool) error
 	Delete(ctx context.Context, id uuid.UUID) error
 }

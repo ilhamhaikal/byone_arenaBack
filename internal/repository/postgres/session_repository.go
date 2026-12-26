@@ -391,36 +391,46 @@ func (r *sessionRepository) Update(ctx context.Context, session *entity.Session)
 // UpdateStatus menggunakan GORM langsung (fallback untuk cancel)
 func (r *sessionRepository) UpdateStatus(ctx context.Context, id uuid.UUID, status entity.SessionStatus) error {
 	if status == entity.SessionStatusCancelled {
-		return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-			var consoleIDStr string
-			if err := tx.Table("sessions").Select("console_id").
-				Where("id = ?", id).Scan(&consoleIDStr).Error; err != nil {
-				return err
-			}
-			consoleID, _ := uuid.Parse(consoleIDStr)
-			if err := tx.Exec(
-				fmt.Sprintf("SELECT %s(?)", spname.Ident("CancelSession")), id,
-			).Error; err != nil {
-				return parseStoredProcError(err)
-			}
-			if consoleID == uuid.Nil {
-				return nil
-			}
-			return tx.Model(&entity.Console{}).
-				Where("id = ?", consoleID).
-				Updates(map[string]interface{}{
-					"status":        entity.ConsoleStatusAvailable,
-					"screen_status": entity.ScreenStatusOff,
-					"manual_live":   false,
-					"updated_at":    time.Now(),
-				}).Error
-		})
+		// Pertahankan perilaku lama untuk pemanggil yang belum mengirim pilihan:
+		// pembatalan lewat UpdateStatus menganggap tanpa tagihan.
+		return r.Cancel(ctx, id, true)
 	}
 	// Fallback GORM untuk status lain
 	return r.db.WithContext(ctx).
 		Model(&entity.Session{}).
 		Where("id = ?", id).
 		Update("status", status).Error
+}
+
+// Cancel membatalkan sesi aktif. writeOff=false mempertahankan pembayaran
+// pending sebagai piutang; writeOff=true menghapusnya (perilaku lama).
+func (r *sessionRepository) Cancel(ctx context.Context, id uuid.UUID, writeOff bool) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var consoleIDStr string
+		if err := tx.Table("sessions").Select("console_id").
+			Where("id = ?", id).Scan(&consoleIDStr).Error; err != nil {
+			return err
+		}
+		consoleID, _ := uuid.Parse(consoleIDStr)
+		if err := tx.Exec(
+			fmt.Sprintf("SELECT %s(?::uuid, ?::boolean)",
+				spname.Ident("CancelSession")),
+			id, writeOff,
+		).Error; err != nil {
+			return parseStoredProcError(err)
+		}
+		if consoleID == uuid.Nil {
+			return nil
+		}
+		return tx.Model(&entity.Console{}).
+			Where("id = ?", consoleID).
+			Updates(map[string]interface{}{
+				"status":        entity.ConsoleStatusAvailable,
+				"screen_status": entity.ScreenStatusOff,
+				"manual_live":   false,
+				"updated_at":    time.Now(),
+			}).Error
+	})
 }
 
 func (r *sessionRepository) Delete(ctx context.Context, id uuid.UUID) error {
