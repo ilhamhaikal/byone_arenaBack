@@ -666,6 +666,46 @@ func (h *SessionHandler) Cancel(c *fiber.Ctx) error {
 	return response.OK(c, "Sesi rental berhasil dibatalkan", nil)
 }
 
+// RecoveryTargets godoc
+// @Summary      Konsol tujuan pemulihan sesi tersimpan
+// @Description  Mengembalikan konsol kosong yang boleh menjadi tujuan pemulihan sesi interrupted. Sesi non-paket hanya ke konsol dengan harga/tier sama; sesi paket boleh ke konsol kosong mana pun.
+// @Tags         Sesi Rental
+// @Produce      json
+// @Security     BearerAuth
+// @Param        id  path  string  true  "Session ID (sesi interrupted)"
+// @Success      200 {object} response.Response{data=[]entity.Console}
+// @Router       /api/v1/sessions/{id}/recover-targets [get]
+func (h *SessionHandler) RecoveryTargets(c *fiber.Ctx) error {
+	id, err := uuid.Parse(c.Params("id"))
+	if err != nil {
+		return response.BadRequest(c, "Format ID tidak valid")
+	}
+
+	var consoles []entity.Console
+	if err := h.db.WithContext(c.Context()).Raw(
+		"SELECT * FROM "+spname.Ident("RecoveryTargets")+"(?::uuid)", id,
+	).Scan(&consoles).Error; err != nil {
+		msg := err.Error()
+		switch {
+		case strings.Contains(msg, "SESSION_NOT_FOUND"):
+			return response.NotFound(c, "Sesi tidak ditemukan")
+		case strings.Contains(msg, "SESSION_NOT_INTERRUPTED"):
+			return response.BadRequest(c, "Sesi ini bukan sesi terputus")
+		case strings.Contains(msg, "ALREADY_RECOVERED"):
+			return response.BadRequest(c, "Sesi ini sudah dipulihkan")
+		case strings.Contains(msg, "NO_REMAINING_TIME"):
+			return response.BadRequest(c, "Tidak ada sisa waktu yang bisa dipulihkan")
+		case strings.Contains(msg, "SAVED_TIME_EXPIRED"):
+			return response.BadRequest(c, "Waktu simpan sudah kedaluwarsa")
+		case strings.Contains(msg, "CONSOLE_NOT_FOUND"):
+			return response.InternalServerError(c, "Konsol sesi tidak ditemukan")
+		default:
+			return response.InternalServerError(c, "Gagal mengambil konsol tujuan pemulihan")
+		}
+	}
+	return response.OK(c, "Konsol tujuan pemulihan berhasil diambil", consoles)
+}
+
 // Recover godoc
 // @Summary      Pulihkan sesi yang terputus (listrik mati / TV offline)
 // @Description  Memulai sesi baru dengan sisa waktu dari sesi interrupted dan
@@ -689,8 +729,28 @@ func (h *SessionHandler) Recover(c *fiber.Ctx) error {
 		}
 	}
 
+	// Opsional: pilih konsol lain yang harganya sama bila konsol asal dipakai.
+	var body struct {
+		TargetConsoleID string `json:"targetConsoleId"`
+	}
+	if len(c.Body()) > 0 {
+		if err := c.BodyParser(&body); err != nil {
+			return response.BadRequest(c, "Format request tidak valid")
+		}
+	}
+	var requestedTarget *uuid.UUID
+	if strings.TrimSpace(body.TargetConsoleID) != "" {
+		parsed, parseErr := uuid.Parse(body.TargetConsoleID)
+		if parseErr != nil {
+			return response.BadRequest(c, "Format konsol tujuan tidak valid")
+		}
+		requestedTarget = &parsed
+	}
+
 	var original entity.Session
 	var result *usecase.StartSessionResponse
+	var targetConsoleID uuid.UUID
+	var targetConsoleName string
 
 	// Row lock pada sesi asal mencegah dua request recover paralel membuat
 	// dua sesi pemulihan. Semua update relasi dilakukan dalam transaksi ini.
@@ -716,18 +776,38 @@ func (h *SessionHandler) Recover(c *fiber.Ctx) error {
 			return errors.New("Sesi paket hanya bisa dipulihkan pada Sabtu/Minggu pukul 21:00 WIB")
 		}
 
-		var activeCount int64
-		if err := tx.Model(&entity.Session{}).
-			Where("console_id = ? AND status = 'active'", original.ConsoleID).
-			Count(&activeCount).Error; err != nil {
-			return err
-		}
-		if activeCount > 0 {
-			return errors.New("Konsol masih dipakai sesi aktif. Akhiri sesi tersebut dulu.")
+		targetID := original.ConsoleID
+		if requestedTarget != nil {
+			targetID = *requestedTarget
 		}
 
+		// Validasi target memakai aturan yang sama dengan daftar target:
+		// kosong, tanpa sesi aktif, tanpa waktu simpan lain, dan harga/tier
+		// sama untuk sesi non-paket. Konsol asal ikut bila sedang kosong.
+		var targets []entity.Console
+		if err := tx.Raw(
+			"SELECT * FROM "+spname.Ident("RecoveryTargets")+"(?::uuid)", id,
+		).Scan(&targets).Error; err != nil {
+			return err
+		}
+		var targetConsole *entity.Console
+		for i := range targets {
+			if targets[i].ID == targetID {
+				targetConsole = &targets[i]
+				break
+			}
+		}
+		if targetConsole == nil {
+			if requestedTarget == nil {
+				return errors.New("Konsol asal sedang dipakai. Pilih unit lain dengan harga/tier yang sama.")
+			}
+			return errors.New("Konsol tujuan tidak tersedia atau harga/tier-nya berbeda")
+		}
+		targetConsoleID = targetConsole.ID
+		targetConsoleName = targetConsole.Name
+
 		req := &usecase.StartSessionRequest{
-			ConsoleID:             original.ConsoleID,
+			ConsoleID:             targetID,
 			CustomerID:            original.CustomerID,
 			BookedDurationMinutes: original.RemainingRecoveryMinutes,
 			CashReceived:          0,
@@ -783,7 +863,7 @@ func (h *SessionHandler) Recover(c *fiber.Ctx) error {
 			return err
 		}
 		return tx.Model(&entity.Console{}).
-			Where("id = ?", original.ConsoleID).
+			Where("id = ?", targetConsoleID).
 			Update("manual_live", false).Error
 	})
 	if err != nil {
@@ -798,6 +878,8 @@ func (h *SessionHandler) Recover(c *fiber.Ctx) error {
 
 	audit.Log(h.db, c, "session.recovery", "session", &original.ID, map[string]any{
 		"recoveredSessionId": result.Session.ID,
+		"sourceConsoleId":    original.ConsoleID,
+		"targetConsoleId":    targetConsoleID,
 		"remainingMinutes":   original.RemainingRecoveryMinutes,
 		"voucher":            "GRATIS",
 	})
@@ -805,11 +887,18 @@ func (h *SessionHandler) Recover(c *fiber.Ctx) error {
 	// Bersihkan notifikasi sistem dari sesi lama; sesi pemulihan adalah sesi
 	// baru sehingga pesan lama tidak boleh ikut muncul.
 	deactivateSessionTvNotifications(h.db.WithContext(c.Context()), original.ConsoleID)
+	if targetConsoleID != original.ConsoleID {
+		deactivateSessionTvNotifications(h.db.WithContext(c.Context()), targetConsoleID)
+	}
 
 	// TV langsung masuk sesi baru (HDMI + overlay).
-	h.hub.BroadcastSessionStarted(result, original.ConsoleID)
+	h.hub.BroadcastSessionStarted(result, targetConsoleID)
 
-	return response.Created(c, "Sesi berhasil dipulihkan dengan voucher GRATIS", result)
+	message := "Sesi berhasil dipulihkan dengan voucher GRATIS"
+	if targetConsoleID != original.ConsoleID {
+		message = fmt.Sprintf("Sesi berhasil dipulihkan di %s dengan voucher GRATIS", targetConsoleName)
+	}
+	return response.Created(c, message, result)
 }
 
 // AddStick godoc

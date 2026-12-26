@@ -386,6 +386,7 @@ func Setup(app *fiber.App, h *Handlers, cfg *config.Config, db *gorm.DB) {
 	sessions.Get("/active", h.Session.GetActive)
 	sessions.Get("/:id", h.Session.GetByID)
 	sessions.Get("/:id/move-targets", h.Session.MoveTargets)                      // konsol kosong yang boleh jadi tujuan pindah
+	sessions.Get("/:id/recover-targets", h.Session.RecoveryTargets)               // konsol kosong yang boleh jadi tujuan pemulihan sesi tersimpan
 	sessions.Post("/:id/move", middleware.RequireWrite("rental"), h.Session.Move) // pindah sesi aktif ke konsol lain
 	sessions.Post("/start", middleware.RequireWrite("rental"), h.Session.Start)
 	sessions.Patch("/:id/end", middleware.RequireWrite("rental"), h.Session.End)
@@ -407,6 +408,7 @@ func Setup(app *fiber.App, h *Handlers, cfg *config.Config, db *gorm.DB) {
 	customers.Get("/", h.Customer.GetAll)
 	customers.Get("/:id", h.Customer.GetByID)
 	customers.Post("/", middleware.RequireWrite("member"), h.Customer.Create)
+	customers.Put("/:id/points", middleware.RequireWrite("member"), middleware.AdminOnly(), h.Customer.UpdatePoints) // koreksi poin: admin/superadmin
 	customers.Put("/:id", middleware.RequireWrite("member"), h.Customer.Update)
 	customers.Delete("/:id", middleware.RequireDelete("member"), h.Customer.Delete)
 	customers.Post("/:id/membership", middleware.RequireWrite("member"), h.Customer.SellMembership)

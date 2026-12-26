@@ -1,10 +1,14 @@
 package handler
 
 import (
+	"errors"
 	"fmt"
+	"strings"
+	"time"
 
 	"byone-arena/internal/domain/entity"
 	"byone-arena/internal/usecase"
+	"byone-arena/pkg/audit"
 	"byone-arena/pkg/response"
 	"byone-arena/pkg/spname"
 	"byone-arena/pkg/validator"
@@ -12,6 +16,7 @@ import (
 	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // CustomerHandler menangani HTTP request untuk manajemen pelanggan
@@ -195,6 +200,113 @@ func (h *CustomerHandler) Update(c *fiber.Ctx) error {
 		return response.BadRequest(c, err.Error())
 	}
 	return response.OK(c, "Data pelanggan berhasil diperbarui", customer)
+}
+
+// UpdatePoints godoc
+// @Summary      Koreksi poin loyalitas member
+// @Description  Mengubah saldo poin member secara langsung. Hanya admin/superadmin. Perubahan dicatat di customer_point_logs dan audit log.
+// @Tags         Pelanggan
+// @Accept       json
+// @Produce      json
+// @Security     BearerAuth
+// @Param        id    path  string  true  "Customer ID (UUID)"
+// @Param        body  body  object  true  "{points, reason}"
+// @Success      200   {object}  response.Response{data=entity.Customer}
+// @Failure      400   {object}  response.ErrorResponse
+// @Failure      403   {object}  response.ErrorResponse
+// @Failure      404   {object}  response.ErrorResponse
+// @Router       /api/v1/customers/{id}/points [put]
+func (h *CustomerHandler) UpdatePoints(c *fiber.Ctx) error {
+	id, err := uuid.Parse(c.Params("id"))
+	if err != nil {
+		return response.BadRequest(c, "Format ID tidak valid")
+	}
+
+	var req struct {
+		Points int    `json:"points" validate:"gte=0,lte=1000000"`
+		Reason string `json:"reason" validate:"omitempty,max=255"`
+	}
+	if err := c.BodyParser(&req); err != nil {
+		return response.BadRequest(c, "Format request tidak valid")
+	}
+	if err := h.validator.ValidateStruct(&req); err != nil {
+		return response.BadRequest(c, validator.FormatError(err))
+	}
+
+	reason := strings.TrimSpace(req.Reason)
+	oldPoints := 0
+	newPoints := req.Points
+	delta := 0
+
+	var createdBy any
+	if uid, ok := c.Locals("userID").(uuid.UUID); ok {
+		createdBy = uid
+	}
+
+	err = h.db.WithContext(c.Context()).Transaction(func(tx *gorm.DB) error {
+		var customer entity.Customer
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			First(&customer, "id = ?", id).Error; err != nil {
+			return err
+		}
+		oldPoints = customer.LoyaltyPoints
+		delta = newPoints - oldPoints
+		if delta == 0 {
+			return nil
+		}
+
+		if err := tx.Model(&entity.Customer{}).
+			Where("id = ?", id).
+			Updates(map[string]any{
+				"loyalty_points": newPoints,
+				"updated_at":     time.Now(),
+			}).Error; err != nil {
+			return err
+		}
+
+		var reasonArg any
+		if reason != "" {
+			reasonArg = reason
+		}
+		if err := tx.Exec(
+			`INSERT INTO customer_point_logs
+				(customer_id, session_id, change_type, points, balance_after, reason, created_by, created_at)
+			 VALUES (?, NULL, 'adjust', ?, ?, ?, ?, NOW())`,
+			id, delta, newPoints, reasonArg, createdBy,
+		).Error; err != nil {
+			return err
+		}
+
+		// Tabel memberships lama masih menyimpan saldo poin; samakan agar
+		// tidak menampilkan saldo basi di layar lain.
+		return tx.Exec(
+			`UPDATE memberships SET points = ?, updated_at = NOW() WHERE customer_id = ?`,
+			newPoints, id,
+		).Error
+	})
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return response.NotFound(c, "Pelanggan tidak ditemukan")
+		}
+		return response.BadRequest(c, err.Error())
+	}
+
+	updated, err := h.customerUC.GetCustomerByID(c.Context(), id)
+	if err != nil {
+		return response.InternalServerError(c,
+			"Poin tersimpan tetapi gagal membaca data pelanggan")
+	}
+
+	if delta != 0 {
+		audit.Log(h.db, c, "customer.update_points", "customer", &id, map[string]any{
+			"oldPoints": oldPoints,
+			"newPoints": newPoints,
+			"delta":     delta,
+			"reason":    reason,
+		})
+	}
+
+	return response.OK(c, "Poin member berhasil diperbarui", updated)
 }
 
 // Delete godoc
