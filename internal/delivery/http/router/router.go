@@ -3,8 +3,10 @@ package router
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
+	"byone-arena/internal/adminevents"
 	"byone-arena/internal/delivery/http/handler"
 	"byone-arena/internal/delivery/http/middleware"
 	wsHandler "byone-arena/internal/delivery/websocket"
@@ -25,34 +27,38 @@ import (
 
 // Handlers mengumpulkan semua handler yang diperlukan router
 type Handlers struct {
-	Auth          *handler.AuthHandler
-	Console       *handler.ConsoleHandler
-	Session       *handler.SessionHandler
-	Customer      *handler.CustomerHandler
-	Payment       *handler.PaymentHandler
-	Shift         *handler.ShiftHandler
-	Voucher       *handler.VoucherHandler
-	Discount      *handler.DiscountHandler
-	Menu          *handler.MenuItemHandler
-	Ingredient    *handler.IngredientHandler
-	FoodOrder     *handler.FoodOrderHandler
-	Capital       *handler.CapitalHandler
-	RentalPackage *handler.RentalPackageHandler
-	Dashboard     *handler.DashboardHandler
-	Report        *handler.ReportHandler
-	Notify        *handler.NotificationHandler
-	Rental        *handler.RentalHandler
-	Settings      *handler.SettingsHandler
-	Activity      *handler.ActivityHandler
-	User          *handler.UserHandler
-	Device        *handler.DeviceHandler
-	Audit         *handler.AuditHandler
-	Promo         *handler.PromoHandler
-	License       *handler.LicenseHandler
-	Deposit       *handler.DepositHandler
-	Receivable    *handler.ReceivableHandler
-	LicenseSvc    *license.Service
-	Hub           *wsHandler.Hub
+	Auth                  *handler.AuthHandler
+	Console               *handler.ConsoleHandler
+	Session               *handler.SessionHandler
+	Customer              *handler.CustomerHandler
+	Payment               *handler.PaymentHandler
+	Shift                 *handler.ShiftHandler
+	Voucher               *handler.VoucherHandler
+	Discount              *handler.DiscountHandler
+	Menu                  *handler.MenuItemHandler
+	Ingredient            *handler.IngredientHandler
+	FoodOrder             *handler.FoodOrderHandler
+	Capital               *handler.CapitalHandler
+	RentalPackage         *handler.RentalPackageHandler
+	Dashboard             *handler.DashboardHandler
+	Report                *handler.ReportHandler
+	Notify                *handler.NotificationHandler
+	Rental                *handler.RentalHandler
+	Settings              *handler.SettingsHandler
+	Activity              *handler.ActivityHandler
+	User                  *handler.UserHandler
+	Device                *handler.DeviceHandler
+	Audit                 *handler.AuditHandler
+	Promo                 *handler.PromoHandler
+	License               *handler.LicenseHandler
+	Deposit               *handler.DepositHandler
+	Receivable            *handler.ReceivableHandler
+	CCTV                  *handler.CCTVHandler
+	TransactionCorrection *handler.TransactionCorrectionHandler
+	AdminEvents           *adminevents.Bus
+	AdminWS               *wsHandler.AdminEventHandler
+	LicenseSvc            *license.Service
+	Hub                   *wsHandler.Hub
 }
 
 // Setup mendaftarkan semua route ke Fiber app
@@ -61,6 +67,11 @@ func Setup(app *fiber.App, h *Handlers, cfg *config.Config, db *gorm.DB) {
 	app.Use(recover.New())
 	app.Use(logger.New(logger.Config{
 		Format: "[${time}] ${status} - ${latency} ${method} ${path}\n",
+		// Snapshot CCTV dipanggil beberapa kali per detik oleh tiap penonton.
+		// Jangan banjiri log dengan request gambar.
+		Next: func(c *fiber.Ctx) bool {
+			return strings.HasSuffix(c.Path(), "/snapshot")
+		},
 	}))
 	app.Use(fiberCors.New(fiberCors.Config{
 		AllowOrigins: "*",
@@ -86,6 +97,20 @@ func Setup(app *fiber.App, h *Handlers, cfg *config.Config, db *gorm.DB) {
 
 	// WebSocket upgrade middleware
 	app.Use("/ws", func(c *fiber.Ctx) error {
+		if websocket.IsWebSocketUpgrade(c) {
+			return c.Next()
+		}
+		return fiber.ErrUpgradeRequired
+	})
+
+	// WebSocket event admin: header Authorization, fallback ?token= untuk
+	// client web yang tidak bisa mengirim header saat upgrade.
+	app.Use("/api/v1/events/ws", func(c *fiber.Ctx) error {
+		if c.Get("Authorization") == "" {
+			if token := strings.TrimSpace(c.Query("token")); token != "" {
+				c.Request().Header.Set("Authorization", "Bearer "+token)
+			}
+		}
 		if websocket.IsWebSocketUpgrade(c) {
 			return c.Next()
 		}
@@ -207,6 +232,12 @@ func Setup(app *fiber.App, h *Handlers, cfg *config.Config, db *gorm.DB) {
 		middleware.LicenseGate(h.LicenseSvc),
 	)
 
+	// Sinyal perubahan data untuk aplikasi admin (pengganti polling).
+	protected.Use(middleware.PublishAdminEvents(h.AdminEvents))
+	protected.Get("/events/ws", websocket.New(func(conn *websocket.Conn) {
+		h.AdminWS.Handle(conn)
+	}))
+
 	// Profil pemilik token — dipakai frontend untuk memvalidasi sesi.
 	protected.Get("/auth/me", h.Auth.Me)
 	protected.Post("/auth/logout", h.Auth.Logout)
@@ -293,6 +324,9 @@ func Setup(app *fiber.App, h *Handlers, cfg *config.Config, db *gorm.DB) {
 	// PUT hanya untuk superadmin atau user dengan izin khusus.
 	protected.Put("/settings/membership",
 		middleware.RequirePermission("member_price"), h.Settings.UpdateMembershipPrice)
+	protected.Get("/settings/loyalty-points", h.Settings.GetLoyaltyPointSettings)
+	protected.Put("/settings/loyalty-points",
+		middleware.RequirePermission("member_points"), h.Settings.UpdateLoyaltyPointSettings)
 	protected.Put("/settings/daily-price",
 		middleware.RequirePermission("daily_price"), h.Settings.UpdateDailyPrice)
 	protected.Get("/settings/stick-price",
@@ -329,6 +363,26 @@ func Setup(app *fiber.App, h *Handlers, cfg *config.Config, db *gorm.DB) {
 	consoles.Post("/:id/volume", middleware.RequireWrite("console"), h.Notify.VolumeConsole)
 	consoles.Post("/:id/screensaver", middleware.RequireWrite("console"), h.Notify.ScreensaverConsole)
 	consoles.Get("/:id/tv-logs", h.Console.GetTvLogs) // log aktivitas TV
+
+	// CCTV — live view kamera IP di LAN. Lihat butuh menu cctv; kelola butuh
+	// cctv.write / cctv.delete. Password kamera tidak pernah dikirim ke client;
+	// server menarik RTSP lewat ffmpeg dan mengirim frame JPEG.
+	cctvRoutes := protected.Group("/cctv", middleware.RequirePermission("cctv"))
+	cctvRoutes.Get("/cameras", h.CCTV.List)
+	cctvRoutes.Get("/cameras/:id/snapshot", h.CCTV.Snapshot)
+	cctvRoutes.Post("/cameras", middleware.RequireWrite("cctv"), h.CCTV.Create)
+	cctvRoutes.Put("/cameras/:id", middleware.RequireWrite("cctv"), h.CCTV.Update)
+	cctvRoutes.Delete("/cameras/:id", middleware.RequireDelete("cctv"), h.CCTV.Delete)
+	cctvRoutes.Post("/test", middleware.RequireWrite("cctv"), h.CCTV.Test)
+
+	// Koreksi transaksi — hanya superadmin default; admin dapat akses lewat
+	// Manajemen User. Lihat daftar cukup permission menu, menerapkan koreksi
+	// wajib transaction_correction.write.
+	corrections := protected.Group("/transaction-corrections",
+		middleware.RequirePermission("transaction_correction"))
+	corrections.Get("", h.TransactionCorrection.List)
+	corrections.Get("/:id", h.TransactionCorrection.Detail)
+	corrections.Post("/:id", middleware.RequireWrite("transaction_correction"), h.TransactionCorrection.Apply)
 
 	// Pairing perangkat TV — butuh izin console.write
 	devices := protected.Group("/devices", middleware.RequireWrite("console"))

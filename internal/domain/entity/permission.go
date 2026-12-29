@@ -15,26 +15,29 @@ import "strings"
 //   - "license" bukan permission yang bisa diberikan: menu lisensi selalu
 //     hanya untuk role superadmin.
 const (
-	PermDashboard      = "dashboard"
-	PermRental         = "rental"
-	PermConsole        = "console"
-	PermTVLog          = "tv_log"
-	PermMember         = "member"
-	PermDiscount       = "discount"
-	PermVoucher        = "voucher"
-	PermPromoBonus     = "promo_bonus"
-	PermMenu           = "menu"
-	PermFoodOrder      = "food_order"
-	PermNotif          = "notif"
-	PermReport         = "report"
-	PermDeposit        = "deposit"
-	PermBooking        = "booking"
-	PermRentalHarian   = "rental_harian"
-	PermUserManagement = "user_management"
-	PermController     = "controller"
+	PermDashboard             = "dashboard"
+	PermRental                = "rental"
+	PermConsole               = "console"
+	PermTVLog                 = "tv_log"
+	PermMember                = "member"
+	PermDiscount              = "discount"
+	PermVoucher               = "voucher"
+	PermPromoBonus            = "promo_bonus"
+	PermMenu                  = "menu"
+	PermFoodOrder             = "food_order"
+	PermNotif                 = "notif"
+	PermReport                = "report"
+	PermDeposit               = "deposit"
+	PermBooking               = "booking"
+	PermRentalHarian          = "rental_harian"
+	PermUserManagement        = "user_management"
+	PermController            = "controller"
+	PermCCTV                  = "cctv"
+	PermTransactionCorrection = "transaction_correction"
 
 	// Izin aksi sensitif (bukan menu).
 	PermMemberPrice  = "member_price"
+	PermMemberPoints = "member_points"
 	PermDailyPrice   = "daily_price"
 	PermConsolePrice = "console.price"
 )
@@ -45,6 +48,7 @@ var MenuPermissionKeys = []string{
 	PermDashboard,
 	PermRental,
 	PermConsole,
+	PermCCTV,
 	PermTVLog,
 	PermMember,
 	PermDiscount,
@@ -58,12 +62,14 @@ var MenuPermissionKeys = []string{
 	PermBooking,
 	PermRentalHarian,
 	PermUserManagement,
+	PermTransactionCorrection,
 	PermController,
 }
 
 // SensitivePermissionKeys adalah izin yang hanya boleh diberikan superadmin.
 var SensitivePermissionKeys = []string{
 	PermMemberPrice,
+	PermMemberPoints,
 	PermDailyPrice,
 	PermConsolePrice,
 }
@@ -84,6 +90,8 @@ var WritableMenuKeys = []string{
 	PermBooking,
 	PermRentalHarian,
 	PermUserManagement,
+	PermCCTV,
+	PermTransactionCorrection,
 }
 
 // RoleDefaultMenuKeys adalah menu default untuk kasir:
@@ -199,14 +207,26 @@ func DefaultPermissionsForRole(role UserRole) []string {
 		all = append(all, SensitivePermissionKeys...)
 		return all
 	case UserRoleAdmin:
-		// Admin: semua menu + aksi, termasuk pengaturan harga, KECUALI
-		// lisensi (lisensi selalu hanya untuk superadmin/owner).
+		// Admin: semua menu + aksi + pengaturan harga, KECUALI Lisensi dan
+		// Koreksi Transaksi. Koreksi transaksi harus diberikan eksplisit oleh
+		// superadmin lewat Manajemen User.
 		all := make([]string, 0,
 			len(MenuPermissionKeys)+
 				len(ActionPermissionKeys())+
 				len(SensitivePermissionKeys))
-		all = append(all, MenuPermissionKeys...)
-		all = append(all, ActionPermissionKeys()...)
+		for _, k := range MenuPermissionKeys {
+			if k == PermTransactionCorrection {
+				continue
+			}
+			all = append(all, k)
+		}
+		for _, k := range ActionPermissionKeys() {
+			if k == WritePermission(PermTransactionCorrection) ||
+				k == DeletePermission(PermTransactionCorrection) {
+				continue
+			}
+			all = append(all, k)
+		}
 		all = append(all, SensitivePermissionKeys...)
 		return all
 	default:

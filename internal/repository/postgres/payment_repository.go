@@ -298,7 +298,11 @@ func (r *paymentRepository) FindRentalTransactionHistory(ctx context.Context, da
 WITH paid AS (
     SELECT p.*,
            p.created_at::date AS trx_date,
-           ROW_NUMBER() OVER (PARTITION BY p.session_id ORDER BY p.created_at, p.id) AS payment_seq
+           -- Baris poin adalah bagian dari pembayaran yang sama (bukan
+           -- perpanjangan), jadi tidak ikut menambah nomor urut transaksi.
+           SUM(CASE WHEN p.payment_method <> 'points' THEN 1 ELSE 0 END)
+               OVER (PARTITION BY p.session_id ORDER BY p.created_at, p.id
+                     ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS payment_seq
       FROM payments p
      WHERE p.payment_status = 'paid'
        AND p.session_id IS NOT NULL

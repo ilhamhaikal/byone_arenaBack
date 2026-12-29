@@ -38,8 +38,89 @@ func (h *SettingsHandler) GetMembershipPrice(c *fiber.Ctx) error {
 	if value == "" {
 		value = "0"
 	}
+	// Sertakan aturan poin supaya layar member bisa menampilkan konversi yang
+	// berlaku tanpa request tambahan. Nilai ini bukan rahasia.
+	per10k, minShortfall := h.loyaltyPointSettings(c)
 	return response.OK(c, "Harga membership", fiber.Map{
-		"membershipPrice": value,
+		"membershipPrice":  value,
+		"pointsPer10k":     per10k,
+		"minimumShortfall": minShortfall,
+	})
+}
+
+// loyaltyPointSettings membaca konversi poin dan batas kekurangan minimal
+// dengan fallback default bila setting belum ada / tidak valid.
+func (h *SettingsHandler) loyaltyPointSettings(c *fiber.Ctx) (int, int) {
+	per10k := 30
+	minShortfall := 3000
+	if raw, err := h.appSettingValue(c, "loyalty_points_per_10k"); err == nil && raw != "" {
+		if parsed, convErr := strconv.Atoi(raw); convErr == nil && parsed > 0 {
+			per10k = parsed
+		}
+	}
+	if raw, err := h.appSettingValue(c, "loyalty_point_min_shortfall"); err == nil && raw != "" {
+		if parsed, convErr := strconv.Atoi(raw); convErr == nil && parsed >= 0 {
+			minShortfall = parsed
+		}
+	}
+	return per10k, minShortfall
+}
+
+// GetLoyaltyPointSettings godoc
+// @Summary      Ambil aturan poin untuk pembayaran paket
+// @Tags         Pengaturan
+// @Produce      json
+// @Security     BearerAuth
+// @Success      200  {object}  response.Response
+// @Router       /api/v1/settings/loyalty-points [get]
+func (h *SettingsHandler) GetLoyaltyPointSettings(c *fiber.Ctx) error {
+	per10k, minShortfall := h.loyaltyPointSettings(c)
+	return response.OK(c, "Aturan poin", fiber.Map{
+		"pointsPer10k":     per10k,
+		"minimumShortfall": minShortfall,
+	})
+}
+
+// UpdateLoyaltyPointSettings godoc
+// @Summary      Update aturan poin untuk pembayaran paket
+// @Description  Mengatur berapa poin per Rp10.000 dan batas kekurangan minimal yang boleh ditutup poin.
+// @Tags         Pengaturan
+// @Accept       json
+// @Produce      json
+// @Security     BearerAuth
+// @Param        body  body  object  true  "{\"pointsPer10k\":30,\"minimumShortfall\":3000}"
+// @Success      200  {object}  response.Response
+// @Router       /api/v1/settings/loyalty-points [put]
+func (h *SettingsHandler) UpdateLoyaltyPointSettings(c *fiber.Ctx) error {
+	var req struct {
+		PointsPer10k     int `json:"pointsPer10k" validate:"gte=1,lte=10000"`
+		MinimumShortfall int `json:"minimumShortfall" validate:"gte=0,lte=1000000"`
+	}
+	if err := c.BodyParser(&req); err != nil {
+		return response.BadRequest(c, "Format request tidak valid")
+	}
+	if err := h.validator.ValidateStruct(&req); err != nil {
+		return response.BadRequest(c, validator.FormatError(err))
+	}
+
+	per10k := strconv.Itoa(req.PointsPer10k)
+	minShortfall := strconv.Itoa(req.MinimumShortfall)
+	if err := h.setAppSetting(c, "loyalty_points_per_10k", per10k); err != nil {
+		return response.InternalServerError(c, "Gagal menyimpan aturan poin")
+	}
+	if err := h.setAppSetting(c, "loyalty_point_min_shortfall", minShortfall); err != nil {
+		return response.InternalServerError(c, "Gagal menyimpan batas minimal poin")
+	}
+
+	storedPer10k, storedMin := h.loyaltyPointSettings(c)
+	audit.Log(h.db, c, "settings.loyalty_points", "setting", nil, map[string]any{
+		"pointsPer10k":     storedPer10k,
+		"minimumShortfall": storedMin,
+	})
+
+	return response.OK(c, "Aturan poin diupdate", fiber.Map{
+		"pointsPer10k":     storedPer10k,
+		"minimumShortfall": storedMin,
 	})
 }
 
@@ -85,8 +166,11 @@ func (h *SettingsHandler) UpdateMembershipPrice(c *fiber.Ctx) error {
 		"membershipPrice": stored,
 	})
 
+	per10k, minShortfall := h.loyaltyPointSettings(c)
 	return response.OK(c, "Harga membership diupdate", fiber.Map{
-		"membershipPrice": stored,
+		"membershipPrice":  stored,
+		"pointsPer10k":     per10k,
+		"minimumShortfall": minShortfall,
 	})
 }
 

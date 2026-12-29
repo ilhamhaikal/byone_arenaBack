@@ -102,14 +102,18 @@ type packageSessionRow struct {
 	ChangeAmount     float64    `gorm:"column:change_amount"`
 	PaidAt           *time.Time `gorm:"column:paid_at"`
 	PackageName      string     `gorm:"column:package_name"`
+	PointsRedeemed   int        `gorm:"column:points_redeemed"`
+	PointsValue      float64    `gorm:"column:points_value"`
+	PointsEarned     int        `gorm:"column:points_earned"`
+	PointsBalance    int        `gorm:"column:points_balance"`
 }
 
-func (r *rentalPackageRepository) StartSessionWithPackage(ctx context.Context, consoleID uuid.UUID, customerID *uuid.UUID, packageID uuid.UUID, cashReceived float64, notes string, createdBy *uuid.UUID) (*entity.Session, *entity.Payment, error) {
+func (r *rentalPackageRepository) StartSessionWithPackage(ctx context.Context, consoleID uuid.UUID, customerID *uuid.UUID, packageID uuid.UUID, cashReceived float64, notes string, usePoints bool, createdBy *uuid.UUID) (*entity.Session, *entity.Payment, error) {
 	var res packageSessionRow
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Raw(
-			fmt.Sprintf("SELECT * FROM %s(?, ?, ?, ?, ?)", spname.Ident("StartSessionWithPackage")),
-			consoleID, customerID, packageID, cashReceived, notes,
+			fmt.Sprintf("SELECT * FROM %s(?, ?, ?, ?, ?, ?)", spname.Ident("StartSessionWithPackage")),
+			consoleID, customerID, packageID, cashReceived, notes, usePoints,
 		).Scan(&res).Error; err != nil {
 			return parseStoredProcError(err)
 		}
@@ -126,8 +130,10 @@ func (r *rentalPackageRepository) StartSessionWithPackage(ctx context.Context, c
 				Update("created_by", *createdBy).Error; err != nil {
 				return err
 			}
+			// Paket dengan poin punya dua baris pembayaran (tunai + poin);
+			// keduanya harus tercatat atas nama petugas yang sama.
 			return tx.Model(&entity.Payment{}).
-				Where("id = ?", res.PaymentID).
+				Where("session_id = ?", res.SessionID).
 				Update("created_by", *createdBy).Error
 		}
 		return nil
@@ -156,9 +162,18 @@ func (r *rentalPackageRepository) StartSessionWithPackage(ctx context.Context, c
 		TotalPrice:            res.TotalPayment,
 		Status:                entity.SessionStatus(res.SessionStatus),
 		Notes:                 notes,
+		PointsRedeemed:        res.PointsRedeemed,
+		PointsEarned:          res.PointsEarned,
 		IsPackage:             true,
 		CreatedAt:             startTime,
 		UpdatedAt:             startTime,
+	}
+	// Response pembayaran memakai total paket (bukan hanya baris tunai) agar
+	// klien lama tetap melihat nominal yang benar. Rincian tunai/poin ada di
+	// baris payments dan field poin pada sesi.
+	paymentMethod := entity.PaymentMethodCash
+	if res.PointsRedeemed > 0 && res.CashReceived <= 0 {
+		paymentMethod = entity.PaymentMethodPoints
 	}
 	payment := &entity.Payment{
 		ID:            res.PaymentID,
@@ -167,8 +182,9 @@ func (r *rentalPackageRepository) StartSessionWithPackage(ctx context.Context, c
 		TotalPayment:  res.TotalPayment,
 		CashReceived:  res.CashReceived,
 		ChangeAmount:  res.ChangeAmount,
-		PaymentMethod: entity.PaymentMethodCash,
+		PaymentMethod: paymentMethod,
 		PaymentStatus: entity.PaymentStatusPaid,
+		Notes:         notes,
 	}
 	return session, payment, nil
 }

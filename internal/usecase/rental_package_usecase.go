@@ -49,6 +49,7 @@ type StartWithPackageRequest struct {
 	PackageID    uuid.UUID  `json:"packageId"    validate:"required"`
 	CashReceived float64    `json:"cashReceived" validate:"omitempty,min=0"`
 	Notes        string     `json:"notes"`
+	UsePoints    bool       `json:"usePoints"`
 	CreatedBy    *uuid.UUID `json:"-"`
 }
 
@@ -143,7 +144,7 @@ func normalizePackageDays(s string) (string, error) {
 
 func (uc *rentalPackageUseCase) StartWithPackage(ctx context.Context, req *StartWithPackageRequest) (*StartSessionResponse, error) {
 	session, payment, err := uc.repo.StartSessionWithPackage(
-		ctx, req.ConsoleID, req.CustomerID, req.PackageID, req.CashReceived, req.Notes, req.CreatedBy)
+		ctx, req.ConsoleID, req.CustomerID, req.PackageID, req.CashReceived, req.Notes, req.UsePoints, req.CreatedBy)
 	if err != nil {
 		return nil, err
 	}

@@ -24,6 +24,7 @@ import (
 	"crypto/ed25519"
 	"fmt"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"strings"
@@ -31,6 +32,9 @@ import (
 	"time"
 	_ "time/tzdata" // zona waktu tetap tersedia saat build Windows tanpa tzdata sistem
 
+	"byone-arena/internal/adminevents"
+	"byone-arena/internal/cctv"
+	"byone-arena/internal/correction"
 	"byone-arena/internal/delivery/http/handler"
 	"byone-arena/internal/delivery/http/router"
 	wsHub "byone-arena/internal/delivery/websocket"
@@ -214,11 +218,30 @@ func runServer(ctx context.Context) error {
 	// Inisialisasi validator
 	validate := appValidator.New()
 
+	// CCTV: enkripsi password kamera + manager proses ffmpeg untuk live view.
+	cctvCipher, err := cctv.NewCipher(cfg.JWTSecret)
+	if err != nil {
+		return fmt.Errorf("gagal menyiapkan enkripsi kamera CCTV: %w", err)
+	}
+	cctvManager := cctv.NewManager(cfg.FFmpegPath, log)
+	cctvManager.Start()
+	defer cctvManager.Stop()
+	for _, bin := range []string{cfg.FFmpegPath, cfg.FFprobePath} {
+		if _, lookErr := exec.LookPath(bin); lookErr != nil {
+			log.Warn("Binary CCTV tidak ditemukan; live view/test kamera tidak akan berfungsi",
+				zap.String("binary", bin), zap.Error(lookErr))
+		}
+	}
+
 	// Inisialisasi WebSocket Hub
 	hub := wsHub.NewHub(log)
 	hub.SetDB(db)
 	go hub.Run()
 	go hub.StartAutoStop() // auto-stop sesi expired
+
+	// Bus event admin: pengganti polling dashboard/setoran di aplikasi admin.
+	adminEventBus := adminevents.New()
+	adminEventHandler := wsHub.NewAdminEventHandler(adminEventBus, log)
 
 	// Auto-start notification loop jika ada notifikasi loop yang aktif
 	go func() {
@@ -267,37 +290,42 @@ func runServer(ctx context.Context) error {
 	// Setoran tunai (rental & food terpisah) dan piutang/serah terima.
 	depositSvc := deposit.NewService(db)
 	receivableSvc := receivable.NewService(db)
+	correctionSvc := correction.NewService(db)
 
 	// Inisialisasi handler (delivery layer)
 	handlers := &router.Handlers{
-		Auth:          handler.NewAuthHandler(authUC, validate, db, depositSvc, receivableSvc),
-		Console:       handler.NewConsoleHandler(consoleUC, validate, db, licenseSvc),
-		Session:       handler.NewSessionHandler(sessionUC, validate, hub, db, licenseSvc),
-		Customer:      handler.NewCustomerHandler(customerUC, validate, db),
-		Payment:       handler.NewPaymentHandler(paymentUC, validate, hub, db),
-		Shift:         handler.NewShiftHandler(shiftUC, db),
-		Voucher:       handler.NewVoucherHandler(voucherUC, validate),
-		Discount:      handler.NewDiscountHandler(discountRuleUC, validate),
-		Menu:          handler.NewMenuItemHandler(menuUC, validate),
-		Ingredient:    handler.NewIngredientHandler(ingredientUC, validate),
-		FoodOrder:     handler.NewFoodOrderHandler(foodOrderUC, validate, db, hub, licenseSvc),
-		Capital:       handler.NewCapitalHandler(capitalUC, validate),
-		RentalPackage: handler.NewRentalPackageHandler(rentalPackageUC, validate, licenseSvc, db),
-		Dashboard:     handler.NewDashboardHandler(paymentRepo, db),
-		Report:        handler.NewReportHandler(paymentRepo, db),
-		Notify:        handler.NewNotificationHandler(db, hub, consoleUC, validate),
-		Rental:        handler.NewRentalHandler(db, validate, licenseSvc),
-		Settings:      handler.NewSettingsHandler(db, validate),
-		Activity:      handler.NewActivityHandler(db),
-		User:          handler.NewUserHandler(userUC, validate, db),
-		Device:        handler.NewDeviceHandler(db, licenseSvc),
-		Audit:         handler.NewAuditHandler(db),
-		Promo:         handler.NewPromoHandler(db, validate),
-		License:       handler.NewLicenseHandler(licenseSvc, validate),
-		Deposit:       handler.NewDepositHandler(depositSvc, db),
-		Receivable:    handler.NewReceivableHandler(receivableSvc, db),
-		LicenseSvc:    licenseSvc,
-		Hub:           hub,
+		Auth:                  handler.NewAuthHandler(authUC, validate, db, depositSvc, receivableSvc),
+		Console:               handler.NewConsoleHandler(consoleUC, validate, db, licenseSvc),
+		Session:               handler.NewSessionHandler(sessionUC, validate, hub, db, licenseSvc),
+		Customer:              handler.NewCustomerHandler(customerUC, validate, db),
+		Payment:               handler.NewPaymentHandler(paymentUC, validate, hub, db),
+		Shift:                 handler.NewShiftHandler(shiftUC, db),
+		Voucher:               handler.NewVoucherHandler(voucherUC, validate),
+		Discount:              handler.NewDiscountHandler(discountRuleUC, validate),
+		Menu:                  handler.NewMenuItemHandler(menuUC, validate),
+		Ingredient:            handler.NewIngredientHandler(ingredientUC, validate),
+		FoodOrder:             handler.NewFoodOrderHandler(foodOrderUC, validate, db, hub, licenseSvc),
+		Capital:               handler.NewCapitalHandler(capitalUC, validate),
+		RentalPackage:         handler.NewRentalPackageHandler(rentalPackageUC, validate, licenseSvc, db),
+		Dashboard:             handler.NewDashboardHandler(paymentRepo, db),
+		Report:                handler.NewReportHandler(paymentRepo, db),
+		Notify:                handler.NewNotificationHandler(db, hub, consoleUC, validate),
+		Rental:                handler.NewRentalHandler(db, validate, licenseSvc),
+		Settings:              handler.NewSettingsHandler(db, validate),
+		Activity:              handler.NewActivityHandler(db),
+		User:                  handler.NewUserHandler(userUC, validate, db),
+		Device:                handler.NewDeviceHandler(db, licenseSvc),
+		Audit:                 handler.NewAuditHandler(db),
+		Promo:                 handler.NewPromoHandler(db, validate),
+		License:               handler.NewLicenseHandler(licenseSvc, validate),
+		Deposit:               handler.NewDepositHandler(depositSvc, db),
+		Receivable:            handler.NewReceivableHandler(receivableSvc, db),
+		CCTV:                  handler.NewCCTVHandler(db, validate, cctvCipher, cctvManager, cfg.FFprobePath),
+		TransactionCorrection: handler.NewTransactionCorrectionHandler(db, correctionSvc, validate, hub),
+		AdminEvents:           adminEventBus,
+		AdminWS:               adminEventHandler,
+		LicenseSvc:            licenseSvc,
+		Hub:                   hub,
 	}
 
 	// Inisialisasi Fiber app

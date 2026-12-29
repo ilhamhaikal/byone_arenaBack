@@ -55,6 +55,10 @@ type Config struct {
 	// Direktori file update client (APK + manifest.json). Kosong = nonaktif.
 	UpdatesDir string
 
+	// Binary ffmpeg/ffprobe untuk live view CCTV. Default: dari PATH.
+	FFmpegPath  string
+	FFprobePath string
+
 	// Aplikasi
 	AppVersion string
 
@@ -111,6 +115,9 @@ func Load() (*Config, error) {
 
 		UpdatesDir: getEnv("UPDATES_DIR", ""),
 		AppVersion: getEnv("APP_VERSION", version.Version),
+
+		FFmpegPath:  getEnv("FFMPEG_PATH", "ffmpeg"),
+		FFprobePath: getEnv("FFPROBE_PATH", "ffprobe"),
 
 		LicensePublicKey:  getEnv("LICENSE_PUBLIC_KEY", ""),
 		LicenseTrialDays:  getEnvInt("LICENSE_TRIAL_DAYS", 14),

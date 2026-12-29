@@ -13,6 +13,7 @@ const (
 	PaymentMethodCash     PaymentMethod = "cash"
 	PaymentMethodQRIS     PaymentMethod = "qris"
 	PaymentMethodTransfer PaymentMethod = "transfer"
+	PaymentMethodPoints   PaymentMethod = "points"
 )
 
 // PaymentStatus mendefinisikan status pembayaran

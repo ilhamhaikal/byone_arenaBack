@@ -448,7 +448,9 @@ func (h *CustomerHandler) GetLoyalty(c *fiber.Ctx) error {
 
 	pointThreshold := 15
 	pointRedeemMinutes := 60
-	var thrRow, redeemRow struct {
+	pointsPer10k := 30
+	minPointShortfall := 3000
+	var thrRow, redeemRow, per10kRow, minShortRow struct {
 		Value string `gorm:"column:value"`
 	}
 	h.db.WithContext(c.Context()).Raw(
@@ -462,6 +464,24 @@ func (h *CustomerHandler) GetLoyalty(c *fiber.Ctx) error {
 	).Scan(&redeemRow)
 	if redeemRow.Value != "" {
 		fmt.Sscanf(redeemRow.Value, "%d", &pointRedeemMinutes)
+	}
+	h.db.WithContext(c.Context()).Raw(
+		"SELECT * FROM "+spname.Ident("AppSettingValue")+"(?::text)", "loyalty_points_per_10k",
+	).Scan(&per10kRow)
+	if per10kRow.Value != "" {
+		fmt.Sscanf(per10kRow.Value, "%d", &pointsPer10k)
+	}
+	if pointsPer10k <= 0 {
+		pointsPer10k = 30
+	}
+	h.db.WithContext(c.Context()).Raw(
+		"SELECT * FROM "+spname.Ident("AppSettingValue")+"(?::text)", "loyalty_point_min_shortfall",
+	).Scan(&minShortRow)
+	if minShortRow.Value != "" {
+		fmt.Sscanf(minShortRow.Value, "%d", &minPointShortfall)
+	}
+	if minPointShortfall < 0 {
+		minPointShortfall = 3000
 	}
 
 	var timeBankLogs []entity.CustomerTimeBankLog
@@ -488,6 +508,8 @@ func (h *CustomerHandler) GetLoyalty(c *fiber.Ctx) error {
 		"loyaltyPoints":      customer.LoyaltyPoints,
 		"pointThreshold":     pointThreshold,
 		"pointRedeemMinutes": pointRedeemMinutes,
+		"pointsPer10k":       pointsPer10k,
+		"minShortfall":       minPointShortfall,
 		"maxRedeemUnits":     maxRedeemUnits,
 		"timeBankLogs":       timeBankLogs,
 		"pointLogs":          pointLogs,
