@@ -17,6 +17,9 @@ type SessionUseCase interface {
 	GetSessionByID(ctx context.Context, id uuid.UUID) (*entity.Session, error)
 	GetActiveSessions(ctx context.Context) ([]*entity.Session, error)
 	StartSession(ctx context.Context, req *StartSessionRequest) (*StartSessionResponse, error)
+	StartOpenSession(ctx context.Context, req *StartOpenSessionRequest) (*StartSessionResponse, error)
+	PauseSession(ctx context.Context, id uuid.UUID) (*entity.Session, error)
+	ResumeSession(ctx context.Context, id uuid.UUID) (*entity.Session, error)
 	EndSession(ctx context.Context, id uuid.UUID) (*entity.Session, error)
 	CancelSession(ctx context.Context, id uuid.UUID, writeOff bool) error
 }
@@ -65,6 +68,14 @@ type StartSessionRequest struct {
 	CreatedBy *uuid.UUID `json:"-"`
 	// IsPackage menandai sesi hasil pemulihan sesi paket agar tetap paket.
 	IsPackage bool `json:"-"`
+}
+
+// StartOpenSessionRequest payload untuk sesi tanpa jam (bebas main).
+type StartOpenSessionRequest struct {
+	ConsoleID  uuid.UUID  `json:"consoleId" validate:"required"`
+	CustomerID *uuid.UUID `json:"customerId"`
+	Notes      string     `json:"notes"`
+	CreatedBy  *uuid.UUID `json:"-"`
 }
 
 // StartSessionResponse respons setelah memulai sesi — berisi data sesi dan pembayaran lunas
@@ -149,6 +160,35 @@ func (uc *sessionUseCase) StartSession(ctx context.Context, req *StartSessionReq
 		}
 	}
 	return &StartSessionResponse{Session: session, Payment: payment}, nil
+}
+
+func (uc *sessionUseCase) StartOpenSession(ctx context.Context, req *StartOpenSessionRequest) (*StartSessionResponse, error) {
+	console, err := uc.consoleRepo.FindByID(ctx, req.ConsoleID)
+	if err != nil {
+		return nil, err
+	}
+	if console == nil {
+		return nil, errors.New("konsol tidak ditemukan")
+	}
+	if !console.IsAvailable() {
+		return nil, errors.New("konsol tidak tersedia untuk disewa saat ini")
+	}
+
+	session, err := uc.sessionRepo.StartOpenSession(
+		ctx, req.ConsoleID, req.CustomerID, req.Notes, req.CreatedBy)
+	if err != nil {
+		return nil, err
+	}
+	session.Console = console
+	return &StartSessionResponse{Session: session}, nil
+}
+
+func (uc *sessionUseCase) PauseSession(ctx context.Context, id uuid.UUID) (*entity.Session, error) {
+	return uc.sessionRepo.PauseSession(ctx, id)
+}
+
+func (uc *sessionUseCase) ResumeSession(ctx context.Context, id uuid.UUID) (*entity.Session, error) {
+	return uc.sessionRepo.ResumeSession(ctx, id)
 }
 
 func (uc *sessionUseCase) EndSession(ctx context.Context, id uuid.UUID) (*entity.Session, error) {

@@ -60,6 +60,13 @@ type Session struct {
 	// IsPackage menandai sesi dari paket rental (mis. begadang 21:00-06:00).
 	// Sesi paket tidak boleh di-extend; waktunya mengikuti jadwal paket.
 	IsPackage bool `json:"isPackage"         gorm:"not null;default:false;index"`
+	// IsOpenEnded menandai sesi tanpa jam: tarif berjalan sampai tombol
+	// selesai ditekan. Tagihan dibuat pending saat sesi berakhir.
+	IsOpenEnded bool `json:"isOpenEnded" gorm:"not null;default:false"`
+	// PausedAt/PausedSeconds hanya dipakai sesi tanpa jam. Waktu pause tidak
+	// dihitung ke tagihan.
+	PausedAt      *time.Time `json:"pausedAt,omitempty" gorm:"column:paused_at"`
+	PausedSeconds int        `json:"pausedSeconds" gorm:"not null;default:0"`
 	// Stik tambahan yang sudah dibayar pada sesi ini. Biaya stik bersifat
 	// flat sekali tambah dan tidak ikut dihitung ulang saat extend.
 	ExtraStickCount  int        `json:"extraStickCount"  gorm:"not null;default:0"`
@@ -107,6 +114,29 @@ func (s *Session) CalculateDuration() int {
 		return int(time.Since(s.StartTime).Minutes())
 	}
 	return int(s.EndTime.Sub(s.StartTime).Minutes())
+}
+
+// IsPaused true bila sesi tanpa jam sedang dijeda.
+func (s *Session) IsPaused() bool { return s.PausedAt != nil }
+
+// EffectiveElapsed menghitung waktu bermain yang tidak termasuk pause.
+// Hanya relevan untuk sesi tanpa jam.
+func (s *Session) EffectiveElapsed() time.Duration {
+	end := time.Now()
+	if s.EndTime != nil {
+		end = *s.EndTime
+	}
+	elapsed := end.Sub(s.StartTime) - time.Duration(s.PausedSeconds)*time.Second
+	if s.PausedAt != nil {
+		pause := end.Sub(*s.PausedAt)
+		if pause > 0 {
+			elapsed -= pause
+		}
+	}
+	if elapsed < 0 {
+		return 0
+	}
+	return elapsed
 }
 
 // CalculateTotalPrice menghitung total harga berdasarkan durasi dan harga per jam.

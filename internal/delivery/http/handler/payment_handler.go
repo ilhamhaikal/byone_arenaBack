@@ -450,7 +450,7 @@ func (h *PaymentHandler) GetPendingExtensions(c *fiber.Ctx) error {
 	}
 	var list []entity.Payment
 	query := h.db.WithContext(c.Context()).
-		Preload("Session").Preload("Session.Console").
+		Preload("Session").Preload("Session.Console").Preload("Session.Customer").
 		Where("payment_status = ?", entity.PaymentStatusPending)
 	// Semua kasir/admin boleh melihat dan melunasi piutang, termasuk sesi
 	// yang dibuat oleh superadmin. Atribusi uang tetap dicatat lewat
@@ -467,14 +467,14 @@ func (h *PaymentHandler) GetPendingExtensions(c *fiber.Ctx) error {
 }
 
 // GetRentalHistory godoc
-// @Summary      Riwayat transaksi pembayaran rental
-// @Description  Mengembalikan satu baris per pembayaran rental yang sudah lunas
-// @Description  (termasuk perpanjangan), sehingga jumlah baris sama dengan jumlah transaksi.
-// @Description  Parameter date opsional (YYYY-MM-DD) memfilter berdasarkan tanggal bayar (paid_at).
+// @Summary      Riwayat tagihan rental
+// @Description  Mengembalikan SATU baris per sesi rental, termasuk pembayaran pending.
+// @Description  Pembayaran awal, perpanjangan, dan poin digabung; status berisi pending/paid.
+// @Description  Parameter date opsional (YYYY-MM-DD) memfilter berdasarkan aktivitas pembayaran terakhir.
 // @Tags         Pembayaran
 // @Produce      json
 // @Security     BearerAuth
-// @Param        date  query     string  false  "Tanggal bayar (YYYY-MM-DD). Kosong = semua tanggal"
+// @Param        date  query     string  false  "Tanggal aktivitas terakhir (YYYY-MM-DD). Kosong = semua tanggal"
 // @Success      200   {object}  response.Response{data=[]entity.RentalTransactionRow}
 // @Failure      400   {object}  response.ErrorResponse
 // @Failure      401   {object}  response.ErrorResponse

@@ -17,16 +17,17 @@ satu. Setelah baseline, `byone-migrate.exe` tetap memeriksa folder
 
 ## Cakupan saat ini (development)
 
-- Setara dengan `migrations/000001` sampai `000115`.
+- Setara dengan `migrations/000001` sampai `000117`.
 - `000062`–`000064` sudah dihapus pada refactor lisensi dan tidak dipakai lagi.
-- Baseline diregenerasi 29 Desember 2026 dan sudah memuat seluruh function/table sampai `000115`,
+- Baseline diregenerasi 30 Desember 2026 dan sudah memuat seluruh function/table sampai `000117`,
   termasuk target pemulihan sesi, koreksi poin member, pembatalan sesi dengan tagihan pending,
   konfirmasi pembayaran sesi cancelled, laporan/grafik berbasis tanggal transaksi,
   registry kamera CCTV (`cctv_cameras`), pembayaran paket dengan tunai + poin
   (`loyalty_points_per_10k`, `loyalty_point_min_shortfall`, metode pembayaran `points`),
-  hitungan transaksi laporan yang tidak menggandakan baris poin, serta wrapper
-  `StartSessionWithPackage` 5-parameter untuk kompatibilitas rollback backend.
-- Record migrasi di tabel `migrations`: 112 baris (000001–000115, tanpa 000062–000064).
+  hitungan transaksi laporan yang tidak menggandakan baris poin, wrapper
+  `StartSessionWithPackage` 5-parameter, sesi tanpa jam dengan pause
+  (`is_open_ended`, `paused_at`, `paused_seconds`), serta ringkasan transaksi stik.
+- Record migrasi di tabel `migrations`: 114 baris (000001–000117, tanpa 000062–000064).
 
 ## Kapan baseline harus diperbarui
 

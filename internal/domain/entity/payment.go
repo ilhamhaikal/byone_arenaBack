@@ -65,9 +65,9 @@ type Payment struct {
 
 func (Payment) TableName() string { return "payments" }
 
-// RentalTransactionRow adalah satu baris transaksi pembayaran rental untuk
-// halaman Riwayat. Satu sesi dapat menghasilkan beberapa baris (pembayaran
-// awal, perpanjangan, pelunasan, koreksi, dan sebagainya).
+// RentalTransactionRow adalah satu baris tagihan rental untuk halaman Riwayat.
+// Satu sesi = satu baris; pembayaran awal, perpanjangan, poin, dan pelunasan
+// digabung. PaymentStatus menentukan apakah tagihan masih pending.
 type RentalTransactionRow struct {
 	PaymentID uuid.UUID  `json:"paymentId"             gorm:"column:payment_id"`
 	SessionID uuid.UUID  `json:"sessionId"             gorm:"column:session_id"`
@@ -82,6 +82,10 @@ type RentalTransactionRow struct {
 	TotalPayment          float64    `json:"totalPayment"          gorm:"column:total_payment"`
 	PaymentMethod         string     `json:"paymentMethod"         gorm:"column:payment_method"`
 	PaymentKind           string     `json:"paymentKind"           gorm:"column:payment_kind"`
+	PaymentStatus         string     `json:"paymentStatus"         gorm:"column:payment_status"`
+	PaidAmount            float64    `json:"paidAmount"            gorm:"column:paid_amount"`
+	PendingAmount         float64    `json:"pendingAmount"         gorm:"column:pending_amount"`
+	PaymentCount          int        `json:"paymentCount"          gorm:"column:payment_count"`
 	Notes                 string     `json:"notes"                 gorm:"column:notes"`
 	ConsoleName           string     `json:"consoleName"           gorm:"column:console_name"`
 	ConsoleType           string     `json:"consoleType"           gorm:"column:console_type"`
@@ -90,6 +94,7 @@ type RentalTransactionRow struct {
 	StartTime             time.Time  `json:"startTime"             gorm:"column:start_time"`
 	EndTime               *time.Time `json:"endTime"               gorm:"column:end_time"`
 	BookedDurationMinutes int        `json:"bookedDurationMinutes" gorm:"column:booked_duration_minutes"`
+	IsOpenEnded           bool       `json:"isOpenEnded"           gorm:"column:is_open_ended"`
 	PaymentSeq            int        `json:"paymentSeq"            gorm:"column:payment_seq"`
 	// TransactionNo = nomor urut transaksi (1,2,3,...) pada rentang yang
 	// diminta. Dipakai halaman Riwayat agar mudah diaudit.

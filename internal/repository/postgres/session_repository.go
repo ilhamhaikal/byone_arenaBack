@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -357,6 +358,97 @@ func (r *sessionRepository) AddSetupGrace(ctx context.Context, id uuid.UUID, min
 
 // Update menggunakan byoneEndSession. Penutupan sesi dan reset konsol
 // dijalankan dalam satu transaksi agar tidak ada status yang setengah jadi.
+func (r *sessionRepository) StartOpenSession(ctx context.Context, consoleID uuid.UUID, customerID *uuid.UUID, notes string, createdBy *uuid.UUID) (*entity.Session, error) {
+	var session entity.Session
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Raw(
+			fmt.Sprintf("SELECT * FROM %s(?, ?, ?)", spname.Ident("StartOpenSession")),
+			consoleID, customerID, notes,
+		).Scan(&session).Error; err != nil {
+			return parseStoredProcError(err)
+		}
+		if session.ID == uuid.Nil {
+			return errors.New("gagal membuat sesi tanpa jam")
+		}
+		if createdBy != nil {
+			if err := tx.Model(&entity.Session{}).
+				Where("id = ?", session.ID).
+				Update("created_by", *createdBy).Error; err != nil {
+				return err
+			}
+		}
+		return tx.Preload("Console").Preload("Customer").
+			Where("id = ?", session.ID).First(&session).Error
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &session, nil
+}
+
+func (r *sessionRepository) PauseSession(ctx context.Context, id uuid.UUID) (*entity.Session, error) {
+	return r.setPaused(ctx, id, true)
+}
+
+func (r *sessionRepository) ResumeSession(ctx context.Context, id uuid.UUID) (*entity.Session, error) {
+	return r.setPaused(ctx, id, false)
+}
+
+func (r *sessionRepository) setPaused(ctx context.Context, id uuid.UUID, pause bool) (*entity.Session, error) {
+	var session entity.Session
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			First(&session, "id = ?", id).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return errors.New("sesi tidak ditemukan")
+			}
+			return err
+		}
+		if session.Status != entity.SessionStatusActive {
+			return errors.New("sesi sudah tidak aktif")
+		}
+		if !session.IsOpenEnded {
+			return errors.New("pause hanya untuk sesi tanpa jam")
+		}
+
+		now := time.Now()
+		updates := map[string]any{"updated_at": now}
+		if pause {
+			if session.PausedAt != nil {
+				return errors.New("sesi sudah dijeda")
+			}
+			updates["paused_at"] = now
+		} else {
+			if session.PausedAt == nil {
+				return errors.New("sesi tidak sedang dijeda")
+			}
+			paused := int(now.Sub(*session.PausedAt).Seconds())
+			if paused < 0 {
+				paused = 0
+			}
+			updates["paused_seconds"] = session.PausedSeconds + paused
+			updates["paused_at"] = nil
+		}
+		if err := tx.Model(&entity.Session{}).
+			Where("id = ?", id).Updates(updates).Error; err != nil {
+			return err
+		}
+		// Reload ke struct baru: GORM tidak mereset field pointer menjadi nil
+		// saat scan ulang ke struct lama, sehingga pausedAt bisa tampak stale.
+		var updated entity.Session
+		if err := tx.Preload("Console").Preload("Customer").
+			Where("id = ?", id).First(&updated).Error; err != nil {
+			return err
+		}
+		session = updated
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &session, nil
+}
+
 func (r *sessionRepository) Update(ctx context.Context, session *entity.Session) error {
 	type endResult struct {
 		TimeBankEarnedMinutes int `gorm:"column:time_bank_earned_minutes"`

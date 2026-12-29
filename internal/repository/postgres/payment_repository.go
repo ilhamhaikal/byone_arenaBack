@@ -288,38 +288,66 @@ func (r *paymentRepository) GetPaymentMethodSummary(ctx context.Context, startDa
 	return out, nil
 }
 
-// FindRentalTransactionHistory mengembalikan riwayat per sesi + tanggal
-// transaksi. Pembayaran dalam sesi yang sama pada tanggal yang sama digabung
-// menjadi satu baris (total), sedangkan pembayaran pada tanggal berbeda tetap
-// terpisah agar audit tidak membingungkan.
+// FindRentalTransactionHistory mengembalikan SATU baris per sesi rental.
+// Pembayaran awal, perpanjangan, dan baris poin digabung; status pembayaran
+// pending/paid serta total tagihan sesi ikut dikirim agar Riwayat bisa
+// menampilkan Pending/Berjalan/Selesai dengan benar.
+// Tanggal filter memakai aktivitas pembayaran terakhir pada sesi tersebut.
 func (r *paymentRepository) FindRentalTransactionHistory(ctx context.Context, date string) ([]*entity.RentalTransactionRow, error) {
 	var rows []*entity.RentalTransactionRow
 	query := `
-WITH paid AS (
+WITH relevant AS (
     SELECT p.*,
-           p.created_at::date AS trx_date,
-           -- Baris poin adalah bagian dari pembayaran yang sama (bukan
-           -- perpanjangan), jadi tidak ikut menambah nomor urut transaksi.
-           SUM(CASE WHEN p.payment_method <> 'points' THEN 1 ELSE 0 END)
-               OVER (PARTITION BY p.session_id ORDER BY p.created_at, p.id
-                     ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS payment_seq
+           p.created_at::date AS trx_date
       FROM payments p
-     WHERE p.payment_status = 'paid'
-       AND p.session_id IS NOT NULL
+     WHERE p.session_id IS NOT NULL
+       AND p.payment_status IN ('paid', 'pending')
+       -- Abaikan sesi tanpa tagihan rental (mis. baru menambah stik pada
+       -- sesi tanpa jam yang belum diakhiri).
+       AND (p.payment_kind <> 'stick' OR p.payment_status = 'pending')
+),
+agg AS (
+    SELECT
+        p.session_id,
+        MIN(p.id::text)::uuid AS payment_id,
+        MAX(p.paid_at) FILTER (WHERE p.payment_status = 'paid') AS paid_at,
+        MIN(p.created_at) AS created_at,
+        MAX(p.created_at) AS last_created_at,
+        SUM(p.amount) AS amount,
+        SUM(p.discount_amount) AS discount_amount,
+        SUM(p.auto_discount_amount) AS auto_discount_amount,
+        SUM(p.total_payment) AS total_payment,
+        COALESCE(SUM(p.total_payment) FILTER (WHERE p.payment_status = 'paid'), 0) AS paid_amount,
+        COALESCE(SUM(p.total_payment) FILTER (WHERE p.payment_status = 'pending'), 0) AS pending_amount,
+        COUNT(*)::INT AS payment_count,
+        CASE WHEN COUNT(*) FILTER (WHERE p.payment_status = 'pending') > 0
+             THEN 'pending' ELSE 'paid' END AS payment_status,
+        CASE WHEN COUNT(DISTINCT p.payment_method) FILTER (WHERE p.payment_status = 'paid') > 1
+             THEN 'mixed'
+             WHEN COUNT(*) FILTER (WHERE p.payment_status = 'paid') = 0
+             THEN MIN(p.payment_method)
+             ELSE MIN(p.payment_method) FILTER (WHERE p.payment_status = 'paid')
+        END AS payment_method,
+        COALESCE(STRING_AGG(NULLIF(p.notes, ''), ' | '), '') AS notes
+      FROM relevant p
+     GROUP BY p.session_id
 )
-SELECT MIN(p.id::text)::uuid AS payment_id,
-       p.session_id,
-       MAX(p.paid_at) AS paid_at,
-       MIN(p.created_at) AS created_at,
-       SUM(p.amount) AS amount,
-       SUM(p.discount_amount) AS discount_amount,
-       SUM(p.auto_discount_amount) AS auto_discount_amount,
-       SUM(p.total_payment) AS total_payment,
-       CASE WHEN COUNT(DISTINCT p.payment_method) > 1 THEN 'mixed'
-            ELSE MIN(p.payment_method) END AS payment_method,
-       CASE WHEN BOOL_OR(p.payment_kind = 'extension' OR p.payment_seq > 1)
-            THEN 'extension' ELSE 'rental' END AS payment_kind,
-       COALESCE(STRING_AGG(NULLIF(p.notes, ''), ' | '), '') AS notes,
+SELECT a.payment_id,
+       a.session_id,
+       a.paid_at,
+       a.created_at,
+       a.total_payment AS session_total,
+       a.amount,
+       a.discount_amount,
+       a.auto_discount_amount,
+       a.total_payment,
+       a.payment_method,
+       'rental' AS payment_kind,
+       a.payment_status,
+       a.paid_amount,
+       a.pending_amount,
+       a.payment_count,
+       a.notes,
        c.name AS console_name,
        c.console_type,
        COALESCE(cust.name, 'Umum') AS customer_name,
@@ -327,29 +355,24 @@ SELECT MIN(p.id::text)::uuid AS payment_id,
        s.start_time,
        s.end_time,
        s.booked_duration_minutes,
-       (SELECT COALESCE(SUM(p2.total_payment), 0)
-          FROM payments p2
-         WHERE p2.session_id = p.session_id
-           AND p2.payment_status <> 'refunded') AS session_total,
-       MAX(p.payment_seq) AS payment_seq,
-       ROW_NUMBER() OVER (ORDER BY p.trx_date, MIN(p.created_at)) AS transaction_no
-  FROM paid p
-  JOIN sessions s ON s.id = p.session_id
+       s.is_open_ended,
+       1 AS payment_seq,
+       ROW_NUMBER() OVER (ORDER BY a.last_created_at, a.session_id) AS transaction_no
+  FROM agg a
+  JOIN sessions s ON s.id = a.session_id
   JOIN consoles c ON c.id = s.console_id
-  LEFT JOIN customers cust ON cust.id = s.customer_id
- GROUP BY p.session_id, p.trx_date, c.name, c.console_type, s.status,
-          s.start_time, s.end_time, s.booked_duration_minutes, cust.name`
+  LEFT JOIN customers cust ON cust.id = s.customer_id`
 	args := []any{}
 	if date != "" {
-		query += ` HAVING p.trx_date = ?::date`
+		query += ` WHERE a.last_created_at::date = ?::date`
 		args = append(args, date)
 	}
-	query += ` ORDER BY p.trx_date DESC, MAX(p.paid_at) DESC NULLS LAST, p.session_id`
+	query += ` ORDER BY a.last_created_at DESC, a.session_id`
 	if err := r.db.WithContext(ctx).Raw(query, args...).Scan(&rows).Error; err != nil {
 		return nil, err
 	}
 	for _, row := range rows {
-		row.IsExtension = row.PaymentKind == "extension" || row.PaymentSeq > 1
+		row.IsExtension = false
 	}
 	return rows, nil
 }

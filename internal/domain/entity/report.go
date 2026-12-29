@@ -45,6 +45,8 @@ type ReportRevenue struct {
 	FoodSalesHpp        float64 `json:"foodSalesHpp"`
 	FoodSalesNetRevenue float64 `json:"foodSalesNetRevenue"`
 	FoodSalesCount      int     `json:"foodSalesCount"`
+	StickRevenue        float64 `json:"stickRevenue"`
+	StickCount          int     `json:"stickCount"`
 }
 
 type ReportTransactions struct {

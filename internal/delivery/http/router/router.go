@@ -443,6 +443,9 @@ func Setup(app *fiber.App, h *Handlers, cfg *config.Config, db *gorm.DB) {
 	sessions.Get("/:id/recover-targets", h.Session.RecoveryTargets)               // konsol kosong yang boleh jadi tujuan pemulihan sesi tersimpan
 	sessions.Post("/:id/move", middleware.RequireWrite("rental"), h.Session.Move) // pindah sesi aktif ke konsol lain
 	sessions.Post("/start", middleware.RequireWrite("rental"), h.Session.Start)
+	sessions.Post("/start-open", middleware.RequireWrite("rental"), h.Session.StartOpen)
+	sessions.Post("/:id/pause", middleware.RequireWrite("rental"), h.Session.Pause)
+	sessions.Post("/:id/resume", middleware.RequireWrite("rental"), h.Session.Resume)
 	sessions.Patch("/:id/end", middleware.RequireWrite("rental"), h.Session.End)
 	sessions.Patch("/:id/cancel", middleware.RequireWrite("rental"), h.Session.Cancel)
 	sessions.Post("/:id/save-time", middleware.RequireWrite("rental"), h.Session.SaveTime)                     // simpan sisa waktu non-member (24 jam)

@@ -45,6 +45,9 @@ type ActiveSessionInfo struct {
 	EndScheduledAt        *time.Time `json:"endScheduledAt"`
 	RemainingMinutes      int        `json:"remainingMinutes"` // -1 = open-ended
 	RemainingSeconds      int        `json:"remainingSeconds"` // -1 = open-ended (presisi detik, untuk countdown client)
+	IsOpenEnded           bool       `json:"isOpenEnded"`
+	PausedAt              *time.Time `json:"pausedAt,omitempty"`
+	PausedSeconds         int        `json:"pausedSeconds"`
 	Notes                 string     `json:"notes,omitempty"`
 }
 
@@ -154,6 +157,9 @@ func (uc *consoleUseCase) GetConsoleOverview(ctx context.Context) ([]*ConsoleOve
 				EndScheduledAt:        s.EndScheduledAt,
 				RemainingMinutes:      s.RemainingMinutes(),
 				RemainingSeconds:      s.RemainingSeconds(),
+				IsOpenEnded:           s.IsOpenEnded,
+				PausedAt:              s.PausedAt,
+				PausedSeconds:         s.PausedSeconds,
 				Notes:                 s.Notes,
 				ExtraStickCount:       s.ExtraStickCount,
 			}

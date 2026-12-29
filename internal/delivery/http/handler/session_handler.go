@@ -311,6 +311,93 @@ func (h *SessionHandler) Start(c *fiber.Ctx) error {
 	return response.Created(c, msg+promoMessage, result)
 }
 
+// StartOpen godoc
+// @Summary      Mulai sesi tanpa jam (bebas main)
+// @Description  Membuat sesi tanpa durasi. Tagihan dihitung saat sesi selesai dan dibuat pending.
+// @Tags         Sesi Rental
+// @Accept       json
+// @Produce      json
+// @Security     BearerAuth
+// @Param        body  body  usecase.StartOpenSessionRequest  true  "Console + customer (opsional)"
+// @Success      201  {object}  response.Response{data=usecase.StartSessionResponse}
+// @Router       /api/v1/sessions/start-open [post]
+func (h *SessionHandler) StartOpen(c *fiber.Ctx) error {
+	req := new(usecase.StartOpenSessionRequest)
+	if err := c.BodyParser(req); err != nil {
+		return response.BadRequest(c, "Format request tidak valid")
+	}
+	if err := h.validator.ValidateStruct(req); err != nil {
+		return response.BadRequest(c, validator.FormatError(err))
+	}
+	if h.license != nil {
+		if err := h.license.EnsureCanStartBusiness(c.Context()); err != nil {
+			return response.Forbidden(c, err.Error())
+		}
+	}
+	if uid, ok := c.Locals("userID").(uuid.UUID); ok {
+		req.CreatedBy = &uid
+	}
+
+	result, err := h.sessionUC.StartOpenSession(c.Context(), req)
+	if err != nil {
+		return response.BadRequest(c, err.Error())
+	}
+
+	h.db.WithContext(c.Context()).Model(&entity.Console{}).
+		Where("id = ?", req.ConsoleID).Update("manual_live", false)
+	deactivateSessionTvNotifications(h.db.WithContext(c.Context()), req.ConsoleID)
+
+	audit.Log(h.db, c, "session.start_open", "session", &result.Session.ID, map[string]any{
+		"consoleId": req.ConsoleID,
+		"openEnded": true,
+	})
+	h.hub.BroadcastSessionStarted(result, req.ConsoleID)
+	return response.Created(c,
+		"Sesi tanpa jam dimulai — tagihan dibuat pending saat sesi selesai", result)
+}
+
+// Pause godoc
+// @Summary      Jeda sesi tanpa jam
+// @Tags         Sesi Rental
+// @Produce      json
+// @Security     BearerAuth
+// @Param        id  path  string  true  "Session ID"
+// @Success      200  {object}  response.Response{data=entity.Session}
+// @Router       /api/v1/sessions/{id}/pause [post]
+func (h *SessionHandler) Pause(c *fiber.Ctx) error {
+	id, err := uuid.Parse(c.Params("id"))
+	if err != nil {
+		return response.BadRequest(c, "Format ID tidak valid")
+	}
+	session, err := h.sessionUC.PauseSession(c.Context(), id)
+	if err != nil {
+		return response.BadRequest(c, err.Error())
+	}
+	audit.Log(h.db, c, "session.pause", "session", &id, nil)
+	return response.OK(c, "Sesi dijeda", session)
+}
+
+// Resume godoc
+// @Summary      Lanjutkan sesi tanpa jam
+// @Tags         Sesi Rental
+// @Produce      json
+// @Security     BearerAuth
+// @Param        id  path  string  true  "Session ID"
+// @Success      200  {object}  response.Response{data=entity.Session}
+// @Router       /api/v1/sessions/{id}/resume [post]
+func (h *SessionHandler) Resume(c *fiber.Ctx) error {
+	id, err := uuid.Parse(c.Params("id"))
+	if err != nil {
+		return response.BadRequest(c, "Format ID tidak valid")
+	}
+	session, err := h.sessionUC.ResumeSession(c.Context(), id)
+	if err != nil {
+		return response.BadRequest(c, err.Error())
+	}
+	audit.Log(h.db, c, "session.resume", "session", &id, nil)
+	return response.OK(c, "Sesi dilanjutkan", session)
+}
+
 // End godoc
 // @Summary      Akhiri sesi rental
 // @Description  Mengakhiri sesi rental aktif, menghitung durasi dan total harga, membebaskan konsol. Event realtime dikirim.
@@ -1225,6 +1312,15 @@ func (h *SessionHandler) Extend(c *fiber.Ctx) error {
 	}
 	if err := h.validator.ValidateStruct(req); err != nil {
 		return response.BadRequest(c, validator.FormatError(err))
+	}
+
+	var openSession struct {
+		IsOpenEnded bool `gorm:"column:is_open_ended"`
+	}
+	if err := h.db.WithContext(c.Context()).Model(&entity.Session{}).
+		Select("is_open_ended").Where("id = ?", id).Scan(&openSession).Error; err == nil &&
+		openSession.IsOpenEnded {
+		return response.BadRequest(c, "Sesi tanpa jam tidak bisa ditambah waktu")
 	}
 
 	method := normalizePaymentMethod(req.PaymentMethod)
