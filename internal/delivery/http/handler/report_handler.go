@@ -565,8 +565,46 @@ func (h *ReportHandler) depositTypeSummary(ctx context.Context, depositType stri
 		AdminDeposits:    row.AdminDeposits,
 		PendingDeposits:  row.PendingDeposits,
 		Outstanding:      row.Outstanding,
+		AdminOutstanding: h.adminOutstanding(ctx, depositType, end),
 		CashierConfirmed: row.CashierConfirmed,
 		AdminConfirmed:   row.AdminConfirmed,
 		PendingCount:     row.PendingCount,
 	}
+}
+
+// adminOutstanding menghitung kewajiban setoran admin: tunai milik admin
+// yang belum masuk setoran + setoran kasir confirmed yang belum diteruskan
+// admin ke superadmin. Ini angka yang sama dengan tombol "Setor Semua".
+func (h *ReportHandler) adminOutstanding(ctx context.Context, depositType string, end time.Time) float64 {
+	type amountRow struct {
+		Amount float64 `gorm:"column:amount"`
+	}
+	var adminIDs []uuid.UUID
+	_ = h.db.WithContext(ctx).Model(&entity.User{}).
+		Where("role = ?", entity.UserRoleAdmin).
+		Pluck("id", &adminIDs).Error
+
+	var total float64
+	for _, adminID := range adminIDs {
+		var rows []amountRow
+		if err := h.db.WithContext(ctx).Raw(
+			"SELECT * FROM "+spname.Ident("DepositSources")+"(?, ?, ?, ?, ?)",
+			depositType, adminID, time.Time{}, end, true,
+		).Scan(&rows).Error; err == nil {
+			for _, r := range rows {
+				total += r.Amount
+			}
+		}
+	}
+
+	var cashierRows []amountRow
+	if err := h.db.WithContext(ctx).Raw(
+		"SELECT * FROM "+spname.Ident("DepositCashierSources")+"(?, ?, ?, ?)",
+		depositType, time.Time{}, end, true,
+	).Scan(&cashierRows).Error; err == nil {
+		for _, r := range cashierRows {
+			total += r.Amount
+		}
+	}
+	return total
 }

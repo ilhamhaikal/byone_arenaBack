@@ -226,11 +226,14 @@ type DepositReportSummary struct {
 
 // DepositReportTypeSummary ringkasan satu jenis setoran.
 type DepositReportTypeSummary struct {
-	CashRevenue      float64 `json:"cashRevenue"`
-	CashierDeposits  float64 `json:"cashierDeposits"`
-	AdminDeposits    float64 `json:"adminDeposits"`
-	PendingDeposits  float64 `json:"pendingDeposits"`
-	Outstanding      float64 `json:"outstanding"`
+	CashRevenue     float64 `json:"cashRevenue"`
+	CashierDeposits float64 `json:"cashierDeposits"`
+	AdminDeposits   float64 `json:"adminDeposits"`
+	PendingDeposits float64 `json:"pendingDeposits"`
+	Outstanding     float64 `json:"outstanding"`
+	// AdminOutstanding = kewajiban setoran admin saat ini: tunai admin yang
+	// belum disetor + setoran kasir confirmed yang belum diteruskan.
+	AdminOutstanding float64 `json:"adminOutstanding"`
 	CashierConfirmed int     `json:"cashierConfirmed"`
 	AdminConfirmed   int     `json:"adminConfirmed"`
 	PendingCount     int     `json:"pendingCount"`
