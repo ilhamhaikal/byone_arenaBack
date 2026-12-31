@@ -331,6 +331,42 @@ agg AS (
         COALESCE(STRING_AGG(NULLIF(p.notes, ''), ' | '), '') AS notes
       FROM relevant p
      GROUP BY p.session_id
+),
+active_open AS (
+    -- Sesi tanpa jam yang masih berjalan belum punya baris payment. Tetap
+    -- tampilkan di Riwayat sebagai Berjalan/Belum bayar; tagihan baru dibuat
+    -- saat sesi diakhiri dan dibayar.
+    SELECT s.id AS session_id,
+           s.id AS payment_id,
+           NULL::timestamptz AS paid_at,
+           s.start_time AS created_at,
+           s.start_time AS last_created_at,
+           0::numeric AS amount,
+           0::numeric AS discount_amount,
+           0::numeric AS auto_discount_amount,
+           0::numeric AS total_payment,
+           0::numeric AS paid_amount,
+           0::numeric AS pending_amount,
+           0::int AS payment_count,
+           'pending'::text AS payment_status,
+           'cash'::text AS payment_method,
+           'Tagihan dihitung saat sesi selesai'::text AS notes
+      FROM sessions s
+     WHERE s.is_open_ended = TRUE AND s.status = 'active'
+       AND NOT EXISTS (
+           SELECT 1 FROM payments p
+            WHERE p.session_id = s.id AND p.payment_status = 'pending'
+       )
+       AND NOT EXISTS (
+           SELECT 1 FROM payments p
+            WHERE p.session_id = s.id AND p.payment_status = 'paid'
+              AND p.payment_kind <> 'stick'
+       )
+),
+rows_src AS (
+    SELECT * FROM agg
+    UNION ALL
+    SELECT * FROM active_open
 )
 SELECT a.payment_id,
        a.session_id,
@@ -358,7 +394,7 @@ SELECT a.payment_id,
        s.is_open_ended,
        1 AS payment_seq,
        ROW_NUMBER() OVER (ORDER BY a.last_created_at, a.session_id) AS transaction_no
-  FROM agg a
+  FROM rows_src a
   JOIN sessions s ON s.id = a.session_id
   JOIN consoles c ON c.id = s.console_id
   LEFT JOIN customers cust ON cust.id = s.customer_id`

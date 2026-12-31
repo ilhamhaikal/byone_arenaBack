@@ -449,6 +449,69 @@ func (r *sessionRepository) setPaused(ctx context.Context, id uuid.UUID, pause b
 	return &session, nil
 }
 
+func (r *sessionRepository) EndOpenSession(ctx context.Context, id uuid.UUID, cashReceived float64, paymentMethod string, createdBy *uuid.UUID) (*entity.Session, *entity.Payment, error) {
+	type endOpenRow struct {
+		SessionID     uuid.UUID  `gorm:"column:session_id"`
+		SessionStatus string     `gorm:"column:session_status"`
+		TotalPrice    float64    `gorm:"column:total_price"`
+		DurationMin   int        `gorm:"column:duration_minutes"`
+		PaymentID     uuid.UUID  `gorm:"column:payment_id"`
+		PaymentMethod string     `gorm:"column:payment_method"`
+		PaymentStatus string     `gorm:"column:payment_status"`
+		CashReceived  float64    `gorm:"column:cash_received"`
+		ChangeAmount  float64    `gorm:"column:change_amount"`
+		PaidAt        *time.Time `gorm:"column:paid_at"`
+	}
+	var res endOpenRow
+	var session entity.Session
+	var payment entity.Payment
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Raw(
+			fmt.Sprintf("SELECT * FROM %s(?, ?, ?)", spname.Ident("EndOpenSession")),
+			id, cashReceived, paymentMethod,
+		).Scan(&res).Error; err != nil {
+			return parseStoredProcError(err)
+		}
+		if err := tx.Preload("Console").Preload("Customer").
+			First(&session, "id = ?", res.SessionID).Error; err != nil {
+			return err
+		}
+		if err := tx.Model(&entity.Console{}).
+			Where("id = ?", session.ConsoleID).
+			Updates(map[string]interface{}{
+				"status":        entity.ConsoleStatusAvailable,
+				"screen_status": entity.ScreenStatusOff,
+				"manual_live":   false,
+				"updated_at":    time.Now(),
+			}).Error; err != nil {
+			return err
+		}
+		if createdBy != nil {
+			now := time.Now()
+			if err := tx.Model(&entity.Session{}).Where("id = ?", res.SessionID).
+				Update("ended_by", *createdBy).Error; err != nil {
+				return err
+			}
+			if err := tx.Model(&entity.Payment{}).Where("id = ?", res.PaymentID).
+				Updates(map[string]interface{}{
+					"created_by":  *createdBy,
+					"received_by": *createdBy,
+					"received_at": now,
+				}).Error; err != nil {
+				return err
+			}
+		}
+		if err := tx.First(&payment, "id = ?", res.PaymentID).Error; err != nil {
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return &session, &payment, nil
+}
+
 func (r *sessionRepository) Update(ctx context.Context, session *entity.Session) error {
 	type endResult struct {
 		TimeBankEarnedMinutes int `gorm:"column:time_bank_earned_minutes"`

@@ -398,6 +398,56 @@ func (h *SessionHandler) Resume(c *fiber.Ctx) error {
 	return response.OK(c, "Sesi dilanjutkan", session)
 }
 
+// EndOpenSessionRequest body untuk mengakhiri sekaligus membayar sesi tanpa jam.
+type EndOpenSessionRequest struct {
+	CashReceived  float64 `json:"cashReceived"`
+	PaymentMethod string  `json:"paymentMethod" validate:"omitempty,oneof=cash qris transfer"`
+}
+
+// EndOpen godoc
+// @Summary      Akhiri sesi tanpa jam dan bayar langsung
+// @Tags         Sesi Rental
+// @Accept       json
+// @Produce      json
+// @Security     BearerAuth
+// @Param        id    path  string                 true  "Session ID"
+// @Param        body  body  EndOpenSessionRequest  true  "Pembayaran"
+// @Success      200  {object}  response.Response{data=usecase.StartSessionResponse}
+// @Router       /api/v1/sessions/{id}/end-open [post]
+func (h *SessionHandler) EndOpen(c *fiber.Ctx) error {
+	id, err := uuid.Parse(c.Params("id"))
+	if err != nil {
+		return response.BadRequest(c, "Format ID tidak valid")
+	}
+	req := new(EndOpenSessionRequest)
+	if err := c.BodyParser(req); err != nil {
+		return response.BadRequest(c, "Format request tidak valid")
+	}
+	if err := h.validator.ValidateStruct(req); err != nil {
+		return response.BadRequest(c, validator.FormatError(err))
+	}
+	method := normalizePaymentMethod(req.PaymentMethod)
+	if isCashless(method) {
+		req.CashReceived = paymentMethodSentinel
+	} else if req.CashReceived <= 0 {
+		return response.BadRequest(c, "cashReceived harus > 0 untuk pembayaran tunai")
+	}
+	var actor *uuid.UUID
+	if uid, ok := c.Locals("userID").(uuid.UUID); ok {
+		actor = &uid
+	}
+	result, err := h.sessionUC.EndOpenSession(c.Context(), id, req.CashReceived, method, actor)
+	if err != nil {
+		return response.BadRequest(c, err.Error())
+	}
+	audit.Log(h.db, c, "session.end_open_paid", "session", &id, map[string]any{
+		"totalPrice": result.Session.TotalPrice,
+		"method":     method,
+	})
+	h.hub.BroadcastSessionEnded(result, result.Session.ConsoleID)
+	return response.OK(c, "Sesi tanpa jam diakhiri dan pembayaran berhasil", result)
+}
+
 // End godoc
 // @Summary      Akhiri sesi rental
 // @Description  Mengakhiri sesi rental aktif, menghitung durasi dan total harga, membebaskan konsol. Event realtime dikirim.

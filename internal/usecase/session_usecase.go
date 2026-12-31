@@ -20,6 +20,7 @@ type SessionUseCase interface {
 	StartOpenSession(ctx context.Context, req *StartOpenSessionRequest) (*StartSessionResponse, error)
 	PauseSession(ctx context.Context, id uuid.UUID) (*entity.Session, error)
 	ResumeSession(ctx context.Context, id uuid.UUID) (*entity.Session, error)
+	EndOpenSession(ctx context.Context, id uuid.UUID, cashReceived float64, paymentMethod string, createdBy *uuid.UUID) (*StartSessionResponse, error)
 	EndSession(ctx context.Context, id uuid.UUID) (*entity.Session, error)
 	CancelSession(ctx context.Context, id uuid.UUID, writeOff bool) error
 }
@@ -189,6 +190,14 @@ func (uc *sessionUseCase) PauseSession(ctx context.Context, id uuid.UUID) (*enti
 
 func (uc *sessionUseCase) ResumeSession(ctx context.Context, id uuid.UUID) (*entity.Session, error) {
 	return uc.sessionRepo.ResumeSession(ctx, id)
+}
+
+func (uc *sessionUseCase) EndOpenSession(ctx context.Context, id uuid.UUID, cashReceived float64, paymentMethod string, createdBy *uuid.UUID) (*StartSessionResponse, error) {
+	session, payment, err := uc.sessionRepo.EndOpenSession(ctx, id, cashReceived, paymentMethod, createdBy)
+	if err != nil {
+		return nil, err
+	}
+	return &StartSessionResponse{Session: session, Payment: payment}, nil
 }
 
 func (uc *sessionUseCase) EndSession(ctx context.Context, id uuid.UUID) (*entity.Session, error) {

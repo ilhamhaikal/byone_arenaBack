@@ -26,6 +26,9 @@ type SessionRepository interface {
 	// PauseSession / ResumeSession hanya berlaku untuk sesi tanpa jam.
 	PauseSession(ctx context.Context, id uuid.UUID) (*entity.Session, error)
 	ResumeSession(ctx context.Context, id uuid.UUID) (*entity.Session, error)
+	// EndOpenSession mengakhiri sesi tanpa jam + mencatat pembayaran lunas
+	// dalam satu transaksi.
+	EndOpenSession(ctx context.Context, id uuid.UUID, cashReceived float64, paymentMethod string, createdBy *uuid.UUID) (*entity.Session, *entity.Payment, error)
 	// AddSetupGrace menggeser start_time dan end_scheduled_at untuk memberi
 	// waktu persiapan konsol di awal sesi, tanpa mengubah menit berbayar/harga.
 	AddSetupGrace(ctx context.Context, id uuid.UUID, minutes int) (*entity.Session, error)

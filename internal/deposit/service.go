@@ -263,6 +263,17 @@ func (s *Service) Summary(ctx context.Context, actor entity.User, depositType st
 	}
 	result.CashRevenue = sumSources(own)
 
+	// Admin/superadmin memakai angka tunai periode yang sama dengan Laporan
+	// Setoran: seluruh tunai rental/food pada periode, bukan hanya milik
+	// dirinya atau setoran yang sudah masuk. Kasir tetap melihat tunai miliknya.
+	if actor.Role != entity.UserRoleKasir {
+		allRows, err := s.sources(ctx, s.db, depositType, nil, start, end, false)
+		if err != nil {
+			return nil, err
+		}
+		result.CashRevenue = sumSources(allRows)
+	}
+
 	outstandingRows, err := s.sources(ctx, s.db, depositType, &actor.ID, time.Time{}, end, true)
 	if err != nil {
 		return nil, err
@@ -301,7 +312,6 @@ func (s *Service) Summary(ctx context.Context, actor entity.User, depositType st
 		_ = s.db.WithContext(ctx).Raw(
 			"SELECT * FROM "+spname.Ident("DepositIncomingAmounts")+"(?, ?, ?, ?)",
 			actor.ID, depositType, start, end).Scan(&incoming).Error
-		result.CashRevenue = incoming.Pending + incoming.Confirmed
 		result.PendingAmount = incoming.Pending
 		result.ConfirmedAmount = incoming.Confirmed
 		result.Outstanding = 0
@@ -314,12 +324,6 @@ func (s *Service) Summary(ctx context.Context, actor entity.User, depositType st
 	}
 
 	if actor.Role == entity.UserRoleAdmin {
-		cashierDeposits, err := s.cashierSources(ctx, s.db, depositType, start, end, true)
-		if err != nil {
-			return nil, err
-		}
-		result.CashRevenue += sumSources(cashierDeposits)
-
 		// Outstanding periode ini + saldo lama sebelum periode.
 		ownOutstanding, err := s.sources(ctx, s.db, depositType, &actor.ID, start, end, true)
 		if err != nil {
